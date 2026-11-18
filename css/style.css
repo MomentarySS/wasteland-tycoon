@@ -877,6 +877,8 @@ body.cs-open{overflow:hidden;}
 @media (prefers-reduced-motion: reduce){
   #cutscene .csStage{animation:none;}
   #cutscene .csAlertIcon,#cutscene .csAlertFrame,#cutscene .csKey,#cutscene .csKeyDot,#cutscene .csMissile{animation:none!important;opacity:1;height:auto;}
+  /* 空 span 在 height:auto 下会塌成 0 高，圆点需单独保高，否则 RM 下不可见。 */
+  #cutscene .csKeyDot{height:14px;}
   /* scaleY 是基础样式，RM 下必须显式还原，否则导弹保持不可见。 */
   #cutscene .csMissile{height:60vh;transform:none;}
 }

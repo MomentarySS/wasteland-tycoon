@@ -115,12 +115,23 @@ export function installDomStub(opts = {}) {
     cache.actions = actions;
   })();
 
+  // documentElement：fx-env.js 的 DOM_READY 依赖它。缺失会让 fx.js / cutscene.js /
+  // fx-events.js 在冒烟里整体降级，M2.2 的 trimFxLayer 等逻辑根本不会被执行（审查 M12）。
+  const docEl = mkEl('html');
+  // #log 需要带 insertBefore 的父节点，log-panel.js 的 chips / 搜索 / 折叠才会在桩里实例化。
+  const logParent = mkEl('logParent');
+  logParent.appendChild(getEl('log'));
+
   global.document = {
     getElementById: getEl,
     createElement: () => mkEl('dyn'),
+    createElementNS: (_ns, tag) => mkEl('dyn-' + tag),
     querySelector: () => null,
     querySelectorAll: () => [],
+    getAnimations: () => [],
     addEventListener() { },
+    hidden: false,
+    documentElement: docEl,
     body: (() => {
       const b = mkEl('body');
       b.classList = { s: new Set(['no-tilt']), add(c) { this.s.add(c); }, remove(c) { this.s.delete(c); }, toggle(c, on) { on ? this.s.add(c) : this.s.delete(c); }, contains(c) { return this.s.has(c); } };

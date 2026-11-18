@@ -413,8 +413,8 @@ let logDropped = 0;
 
 /**
  * 摘要行常驻 #log 底部；`innerHTML=''` 清空后自检重建并把折叠计数归零。
- * 用 children 里的成员判断而不是 `parentNode`——dom-stub 不实现 parentNode，
- * 用它会导致桩环境每次 log 都新建一个摘要行。
+ * 用 children 里的成员判断而不是 `parentNode`——避免依赖 parentNode 链，
+ * 桩环境与真实 DOM 都能稳定工作。
  */
 function ensureLogSummary() {
   if (!logEl) return null;

@@ -973,6 +973,25 @@ console.log(`mutator 视觉族校验通过（映射 ${mapped} 个，其余 ${mut
   console.log('战报折叠校验通过（40 条 + 1 条摘要）');
 }
 
+// ---------------- 回归：FX 层淘汰（M2.2） ----------------
+// trimFxLayer 优先淘汰装饰节点（fxLabel / fxFloat 受保护）；只有超过硬顶时才动受保护节点。
+// 以前 dom-stub 缺 documentElement，fx.js 在冒烟里整体降级，这条逻辑根本不会执行（审查 M12）。
+{
+  const fx = await import('./js/fx.js');
+  const layer = getEl('fxLayer');
+  const mk = (cls) => { const d = document.createElement('div'); d.className = cls; layer.appendChild(d); return d; };
+  layer.innerHTML = '';
+  for (let i = 0; i < 130; i++) mk('fxDeco');
+  fx.trimFxLayer();
+  if (layer.children.length !== 119) throw new Error('130 个装饰节点应压到 limit(120) 以下，实际 ' + layer.children.length);
+  layer.innerHTML = '';
+  for (let i = 0; i < 130; i++) mk('fxLabel');
+  fx.trimFxLayer();
+  if (layer.children.length !== 130) throw new Error('130 个受保护节点（< 硬顶 180）不应被淘汰，实际 ' + layer.children.length);
+  layer.innerHTML = '';
+  console.log('FX 层淘汰校验通过（装饰优先 / 受保护节点硬顶内不淘汰）');
+}
+
 if (errors.length) { console.error('运行期错误:\n' + errors.join('\n')); process.exit(1); }
 console.log('\n✅ SMOKE TEST PASSED');
 // buildSetup() 会注册 setInterval（TTS 状态轮询），必须显式退出，否则进程永不结束、CI 挂死。

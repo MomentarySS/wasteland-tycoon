@@ -12,8 +12,8 @@
  *      画面内容（贴图）在两张图里相同，因此差值只剩光照的贡献：
  *      顶/左应为正（受光），底/右应为负（背光）。用 Δ 而不用绝对亮度，
  *      是为了抵消「某些贴图本身上亮下暗」的干扰。
- *   B. 对比度：文字色 #f8fbf9（drawTileName 的字色）vs 该格文字带的**最亮背景像素**
- *      （最坏情况），按 WCAG 相对亮度公式算比值。
+ *   B. 对比度：文字色 #f8fbf9（drawTileName 的字色）vs 文字实际占据的底板亮度
+ *      （从图像反推文字行 + 字形包围盒，取底板亮度中位），按 WCAG 相对亮度公式算比值。
  *
  * 用法：
  *   node scripts/lighting-check.mjs geom --state 01-round-2 --out .tmpcheck/geom.json
@@ -98,9 +98,10 @@ async function cmdGeom() {
   const st = JSON.parse(readFileSync(path.join(STATES_DIR, stName + '.state.json'), 'utf8'));
 
   const { proc, cdp, ev } = await launch();
+  const vw = parseInt(argVal('width', '1600'), 10), vh = parseInt(argVal('height', '900'), 10);
   try {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: parseInt(argVal('width', '1600'), 10), height: parseInt(argVal('height', '900'), 10),
+      width: vw, height: vh,
       deviceScaleFactor: 1, mobile: false,
     });
     // 与截图口径一致：关掉 CSS/WAAPI 动画，避免相位进几何测量
@@ -127,6 +128,9 @@ async function cmdGeom() {
       };
     })()`);
     if (!geom || !geom.cellW || !geom.cellH) throw new Error('几何读取失败：' + JSON.stringify(geom));
+    // 记录视口与局面：check 时校验截图尺寸，避免换分辨率/换 state 静默错位（M7）
+    geom.viewport = { width: vw, height: vh, dpr: 1 };
+    geom.state = stName;
     writeFileSync(out, JSON.stringify(geom, null, 2));
     log(`几何已写入 ${out}`);
     log(JSON.stringify(geom));
@@ -181,7 +185,8 @@ const median = (arr) => {
 
 /** 逐格四条边的亮度（同一张图内），返回每格四项 */
 function edgeLums(img, geom) {
-  const band = Math.max(1, Math.round(Math.min(geom.cellW, geom.cellH) * 0.05));
+  // 与 board-canvas.js 的 LIGHT.bandRatio 保持一致（0.065），否则方向性采样灵敏度被稀释（M9）
+  const band = Math.max(1, Math.round(Math.min(geom.cellW, geom.cellH) * 0.065));
   const out = [];
   for (let i = 0; i < RING_CELLS.length; i++) {
     const [r, c] = RING_CELLS[i];
@@ -202,17 +207,23 @@ function edgeLums(img, geom) {
 /**
  * 文字对比度：字色 vs 文字实际占据区域的背景亮度。
  *
- * 关键点：不要在整个文字带里取「最亮像素」——带内没被文字覆盖的贴图画素再亮，
- * 也与「文字可读性」无关。所以先**从图像反推文字行**（底板压暗过的行，行均亮度
- * 显著低于该格中位行），只在这些行里、且排除字形墨迹（亮像素）后取最亮背景。
+ * 先**从图像反推文字行**：字色 #f8fbf9 的相对亮度 ≈0.958，底板合成后 ≈0.02–0.16，
+ * 因此「行内亮像素（L>0.5）」即字形墨迹。取最底部一个墨迹行，向上连续聚类
+ * （允许 ≤2 行间隙，跨过字形间墨迹较少的行），得到文字块；再取这些行的字形列包围盒，
+ * 只在包围盒内、排除墨迹后取背景。多行名字的上部行因此也能覆盖到。
  *
- * 报两个数：
- *  - textRows：上述「文字行」口径 —— 设计门（目标 ≥ 4.5:1）
- *  - wholeBand：整个底部文字带的最亮非墨像素 —— 上限参考（含文字未覆盖的贴图）
+ * 报三个数：
+ *  - text：主口径，包围盒内背景亮度的**中位值** —— 底板估计。抗锯齿边缘（0.2–0.5）
+ *    是非墨迹里的少数，用中位可稳定落在底板簇内；真最大值会被 1px 边缘主导。
+ *  - textMax：同一包围盒内背景亮度的最大值（最坏像素，含边缘，偏保守）
+ *  - wholeBand：整个底部文字带的真实最亮像素（上限参考，含文字未覆盖的贴图）
+ *
+ * 文字行识别失败（textRows=0）时 text/textMax 返回 0 —— 计为不达标，
+ * 不再像旧版那样返回 Infinity 被误判为满分。
  */
 function textContrast(img, geom) {
   const band = Math.max(6, Math.round(Math.min(geom.cellW, geom.cellH) * 0.30));
-  const INK = 0.25; // 亮度高于此视为字形/抗锯齿，不计入背景
+  const INK = 0.5; // 字色 L≈0.958，底板 L≈0.02–0.16；0.5 分开墨迹与背景
   const out = [];
   for (let i = 0; i < RING_CELLS.length; i++) {
     const [r, c] = RING_CELLS[i];
@@ -221,40 +232,60 @@ function textContrast(img, geom) {
     const w = Math.round(geom.cellW), h = Math.round(geom.cellH);
     const x0 = x + 2, x1 = x + w - 2;
     const cols = x1 - x0;
-    const rowMean = [];
     const rowLum = [];
     for (let yy = y; yy < y + h; yy++) {
-      let s = 0; const arr = [];
-      for (let xx = x0; xx < x1; xx++) {
-        const L = lum(...rgbAt(img.info, img.data, xx, yy));
-        arr.push(L); s += L;
-      }
-      rowLum.push(arr); rowMean.push(s / cols);
+      const arr = [];
+      for (let xx = x0; xx < x1; xx++) arr.push(lum(...rgbAt(img.info, img.data, xx, yy)));
+      rowLum.push(arr);
     }
-    const tileMed = median(rowMean);
-    // 文字行 = 行均亮度明显低于该格中位行的行（底板 + 字形共同压暗）
+    // 1) 每行墨迹（亮像素）计数
+    const inkRow = rowLum.map((arr) => {
+      let n = 0;
+      for (const L of arr) if (L > INK) n++;
+      return n;
+    });
+    // 2) 从最底部的墨迹行向上聚类文字块（允许 ≤2 行间隙，跨过字形间墨迹较少的行）
+    let k = h - 1;
+    while (k >= 0 && inkRow[k] < 1) k--;
     const textRows = [];
-    for (let k = Math.max(0, h - band - 2); k < h - 2; k++) {
-      if (rowMean[k] < tileMed * 0.72) textRows.push(k);
+    if (k >= 0) {
+      let miss = 0;
+      for (; k >= 0; k--) {
+        if (inkRow[k] >= 1) { textRows.push(k); miss = 0; }
+        else { miss++; if (miss > 2) break; }
+      }
+      textRows.sort((a, b) => a - b);
     }
+    const inText = new Set(textRows);
+    // 3) 字形列包围盒
+    let c0 = cols, c1 = -1;
+    for (const kk of textRows) {
+      const arr = rowLum[kk];
+      for (let xx = 0; xx < cols; xx++) if (arr[xx] > INK) { if (xx < c0) c0 = xx; if (xx > c1) c1 = xx; }
+    }
+    // 4) 背景 = 文字行 × 包围盒内、非墨迹像素
+    const bg = [];
     let bandMax = 0;
-    const textLums = [];
-    for (let k = Math.max(0, h - band - 2); k < h - 2; k++) {
+    const bandTop = Math.max(0, h - band);
+    for (let kk = 0; kk < h; kk++) {
+      const arr = rowLum[kk];
+      const inBand = kk >= bandTop;
       for (let xx = 0; xx < cols; xx++) {
-        const L = rowLum[k][xx];
-        if (L > INK) continue;
-        if (L > bandMax) bandMax = L;
-        if (textRows.includes(k)) textLums.push(L);
+        const L = arr[xx];
+        if (inBand && L > bandMax) bandMax = L;
+        if (!inText.has(kk)) continue;
+        if (c1 >= 0 && xx >= c0 && xx <= c1 && L <= INK) bg.push(L);
       }
     }
-    textLums.sort((a, b) => a - b);
-    const p95 = textLums.length ? textLums[Math.min(textLums.length - 1, Math.floor(textLums.length * 0.95))] : 0;
+    bg.sort((a, b) => a - b);
+    // 主口径取中位：底板是大片暗色簇（L≈0.00–0.15），抗锯齿边缘是 0.2–0.5 的少数尾部。
+    const p50 = bg.length ? bg[Math.min(bg.length - 1, Math.floor(bg.length * 0.50))] : 0;
+    const mx = bg.length ? bg[bg.length - 1] : 0;
     out.push({
       i,
       textRows: textRows.length,
-      // 主口径用 p95：单个抗锯齿杂点不该让整格文字判失败
-      text: textLums.length ? (L_TEXT + 0.05) / (p95 + 0.05) : Infinity,
-      textMax: textLums.length ? (L_TEXT + 0.05) / (textLums[textLums.length - 1] + 0.05) : Infinity,
+      text: bg.length ? (L_TEXT + 0.05) / (p50 + 0.05) : 0,
+      textMax: bg.length ? (L_TEXT + 0.05) / (mx + 0.05) : 0,
       wholeBand: bandMax ? (L_TEXT + 0.05) / (bandMax + 0.05) : Infinity,
     });
   }
@@ -268,9 +299,20 @@ async function cmdCheck() {
   const dirB = path.resolve(argVal('b', 'docs/shots/current'));
   if (!existsSync(geomPath)) throw new Error('缺几何文件：' + geomPath + '（先跑 geom 子命令）');
   const geom = JSON.parse(readFileSync(geomPath, 'utf8'));
+  if (!geom.viewport || !geom.viewport.width || !geom.viewport.height) {
+    throw new Error('几何文件缺少 viewport（M7）：请用新版 geom 子命令重新生成 ' + geomPath);
+  }
   const files = readdirSync(dirA).filter((f) => f.endsWith('.png')).sort();
+  const filesB = readdirSync(dirB).filter((f) => f.endsWith('.png')).sort();
   if (!files.length) throw new Error('目录没有 PNG：' + dirA);
-  if (!readdirSync(dirB).some((f) => f.endsWith('.png'))) throw new Error('目录没有 PNG：' + dirB);
+  if (!filesB.length) throw new Error('目录没有 PNG：' + dirB);
+  const setA = new Set(files), setB = new Set(filesB);
+  const onlyA = files.filter((f) => !setB.has(f)), onlyB = filesB.filter((f) => !setA.has(f));
+  if (onlyA.length || onlyB.length) {
+    throw new Error('A/B 文件名不一致：仅 A ' + (onlyA.join(',') || '无') + '；仅 B ' + (onlyB.join(',') || '无'));
+  }
+  const expectW = Math.round(geom.viewport.width * geom.dpr);
+  const expectH = Math.round(geom.viewport.height * geom.dpr);
 
   log('== A. 方向性（Δ = 改造后 − 改造前，平均相对亮度）==');
   const perFile = [];
@@ -278,6 +320,11 @@ async function cmdCheck() {
   let signOk = 0, total = 0;
   for (const f of files) {
     const [A, B] = await Promise.all([loadRaw(path.join(dirA, f)), loadRaw(path.join(dirB, f))]);
+    for (const [tag, im] of [['A', A], ['B', B]]) {
+      if (im.info.width !== expectW || im.info.height !== expectH) {
+        throw new Error(`${f} ${tag} 图尺寸 ${im.info.width}×${im.info.height} 与 geom 视口 ${expectW}×${expectH} 不符（换分辨率/换 state 会静默错位）`);
+      }
+    }
     const ea = edgeLums(A, geom), eb = edgeLums(B, geom);
     const mean = (k) => eb.reduce((s, e, idx) => s + (e[k] - ea[idx][k]), 0) / eb.length;
     const d = { top: mean('top'), left: mean('left'), bottom: mean('bottom'), right: mean('right') };
@@ -301,22 +348,29 @@ async function cmdCheck() {
     + `   底<0 ${(sign[2] / total * 100).toFixed(1)}%   右<0 ${(sign[3] / total * 100).toFixed(1)}%`);
   log(`  四边同时正确：${signOk}/${total}（${(signOk / total * 100).toFixed(1)}%）—— 逐格全对易被图标/产权条等覆盖物干扰，看上面四行`);
 
-  log('\n== B. 文字对比度（WCAG，字色 #f8fbf9；主口径 = 文字行内背景亮度 p95）==');
+  log('\n== B. 文字对比度（WCAG，字色 #f8fbf9；主口径 = 字形包围盒内底板亮度中位）==');
   const allT = [], allTm = [], allW = [];
+  let noText = 0, cellTotal = 0;
   for (const f of files) {
     const B = await loadRaw(path.join(dirB, f));
+    if (B.info.width !== expectW || B.info.height !== expectH) {
+      throw new Error(`${f} B 图尺寸 ${B.info.width}×${B.info.height} 与 geom 视口 ${expectW}×${expectH} 不符`);
+    }
     const rs = textContrast(B, geom);
     const t = rs.map((o) => o.text), tm = rs.map((o) => o.textMax), w = rs.map((o) => o.wholeBand);
     allT.push(...t); allTm.push(...tm); allW.push(...w);
-    log(`  ${f}：p95 最差 ${Math.min(...t).toFixed(2)} / 中位 ${median(t).toFixed(2)}`
-      + `   |  逐格最大值 最差 ${Math.min(...tm).toFixed(2)}（抗锯齿杂点上限）`
+    noText += rs.filter((o) => o.textRows === 0).length;
+    cellTotal += rs.length;
+    log(`  ${f}：底板 最差 ${Math.min(...t).toFixed(2)} / 中位 ${median(t).toFixed(2)}`
+      + `   |  包围盒最大值 最差 ${Math.min(...tm).toFixed(2)}（最坏像素）`
       + `   |  整带参考 最差 ${Math.min(...w).toFixed(2)}`
       + `   （识别文字行 ${rs.filter((o) => o.textRows > 0).length}/${rs.length}）`);
   }
   const p = (arr, th) => (arr.filter((v) => v >= th).length / arr.length * 100).toFixed(1);
-  log(`  总体 p95：最差 ${Math.min(...allT).toFixed(2)} / 中位 ${median(allT).toFixed(2)}`
-    + `   |  逐格最大值：最差 ${Math.min(...allTm).toFixed(2)}`);
-  log(`  p95 口径达标率：≥4.5:1 → ${p(allT, 4.5)}%   ≥3:1 → ${p(allT, 3)}%`);
+  log(`  总体底板：最差 ${Math.min(...allT).toFixed(2)} / 中位 ${median(allT).toFixed(2)}`
+    + `   |  包围盒最大值：最差 ${Math.min(...allTm).toFixed(2)}`);
+  log(`  文字行识别失败：${noText}/${cellTotal}（计为不达标）`);
+  log(`  底板口径达标率：≥4.5:1 → ${p(allT, 4.5)}%   ≥3:1 → ${p(allT, 3)}%`);
 }
 
 if (CMD === 'geom') await cmdGeom();

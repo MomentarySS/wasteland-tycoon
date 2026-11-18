@@ -299,8 +299,9 @@ function sideOf(r, c) {
  * 每格读作一块有厚度的板：顶 / 左边受光，底 / 右边背光，墙角自然出现
  * 「左上最亮、右下最暗」的收敛。只画在静态层（烘焙时一次），不参与每帧重绘。
  *
- * 色值口径与 DOM 降级路径的 `.tile-v2` box-shadow 同源（top 高光 / bottom 压暗 /
- * 右下外投影），保证 Canvas 与 DOM 两条路径的光照方向一致（R5 / R7）。
+ * 方向口径与 DOM 降级路径的 `.tile-v2` box-shadow 一致（top 高光 / bottom 压暗 /
+ * 右下外投影），但**强度不同源**：DOM 为 hiTop .06 / shBottom .35 / cast .28，
+ * 此处更强，且 DOM 侧尚无文字底板/描边。两条路径的完整对齐留待 M3b（R5 / R7）。
  */
 const LIGHT = {
   hiTop: 0.26,   // 顶边受光（左强右弱，纯提亮）
@@ -441,7 +442,8 @@ const fitCache = new Map();
 const FIT_CACHE_MAX = 1024;   // 44 格 × 少量尺寸档，足够覆盖
 
 function fitFontSizeToCell(name, maxW, maxH, maxLines, fontFamily, hardMaxFs) {
-  const key = name + '|' + maxW + '|' + maxH + '|' + maxLines + '|' + hardMaxFs;
+  // 键必须含 fontFamily：调用方一度恒传同一字体栈，但换字体栈后旧键会脏读（审查 L9）
+  const key = name + '|' + maxW + '|' + maxH + '|' + maxLines + '|' + hardMaxFs + '|' + fontFamily;
   const hit = fitCache.get(key);
   if (hit) return hit;
   const LINEMUL = 1.12;

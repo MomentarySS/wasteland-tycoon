@@ -11,10 +11,14 @@
 // 用法：
 //   node scripts/shot-baseline.mjs --out docs/shots/baseline
 //   node scripts/shot-baseline.mjs --out docs/shots/current --width 1600 --height 900
+//   node scripts/shot-baseline.mjs --out <dir> --ref <commit>   # 钉定版本（须等于当前 HEAD）
 //
-// 输出：<out>/NN-name.png + <out>/manifest.json（局面说明 + 文件清单）
+// 输出：<out>/NN-name.png + <out>/manifest.json（局面说明 + 文件清单 + commit）
+//
+// 版本钉定：manifest 记录渲染时的 HEAD；--ref 提供时必须与 HEAD 一致，否则报错。
+// 本脚本只渲染**当前工作树**，不做 checkout/切版本。
 
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -41,6 +45,17 @@ const SETTLE = Math.max(500, parseInt(argVal('settle', '3500'), 10) || 3500);
 // states = 生成局面（打一遍并存档）；shoot = 逐个载入局面并截图（默认）
 const MODE = (argVal('mode', 'shoot') || 'shoot').toLowerCase();
 const STATES_DIR = path.resolve(argVal('states', path.join(ROOT, 'docs', 'shots', 'states')));
+
+// 版本钉定：基线必须可追溯到具体 commit，否则「baseline」只是目录名，
+// 无法证明它对应哪个代码版本（审查 H4）。--ref 提供时必须与当前 HEAD 一致。
+const HEAD = (() => {
+  try { return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim(); }
+  catch (_) { return 'unknown'; }
+})();
+const WANT_REF = argVal('ref', '');
+if (WANT_REF && HEAD !== 'unknown' && WANT_REF !== HEAD && WANT_REF !== HEAD.slice(0, WANT_REF.length)) {
+  throw new Error(`--ref ${WANT_REF} 与当前 HEAD ${HEAD} 不一致：本脚本渲染的是当前工作树，不切换版本`);
+}
 
 // 在应用脚本之前注入：确定性 PRNG + 屏蔽阻塞式原生弹窗
 //（alert/confirm 在 Electron 里会卡住渲染进程，自动化时必须屏蔽）
@@ -248,7 +263,7 @@ async function main() {
   function log(s) { process.stdout.write(String(s) + '\n'); }
 
   mkdirSync(OUT_DIR, { recursive: true });
-  const manifest = { mode: MODE, out: path.relative(ROOT, OUT_DIR), viewport: { width: VW, height: VH, dpr: 1 }, shots: [] };
+  const manifest = { mode: MODE, out: path.relative(ROOT, OUT_DIR), commit: HEAD, ref: WANT_REF || null, viewport: { width: VW, height: VH, dpr: 1 }, shots: [] };
 
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: VW, height: VH, deviceScaleFactor: 1, mobile: false });
   // shoot 模式关掉 CSS/WAAPI 动画：截图比的是「布局与绘制结果」，

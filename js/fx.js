@@ -27,8 +27,9 @@ export function initFx() {
 /**
  * 限制装饰特效节点数量，优先淘汰粒子/环，不挤掉结果标签和数值反馈。
  * - 常规：只淘汰装饰节点（fxLabel / fxFloat 受保护），把总数压到 limit 以下。
- * - 兜底：若整层只剩受保护节点（极端并发），超过硬顶 FX_HARD_LIMIT 时仍淘汰最旧的，
- *   保证层体积有界（旧实现 `|| nodes[0]` 无脑淘汰受保护节点，会丢结果信息）。
+ * - 兜底：若整层只剩受保护节点（极端并发），超过硬顶 hard = max(FX_HARD_LIMIT, limit + 60)
+ *   时仍淘汰最旧的，保证层体积有界（旧实现 `|| nodes[0]` 无脑淘汰受保护节点，会丢结果信息）。
+ *   注意 FX_HARD_LIMIT 只是下限，调用方传 limit > FX_NODE_LIMIT 时硬顶随 limit 抬高。
  */
 const FX_HARD_LIMIT = FX_NODE_LIMIT + 60;
 
@@ -315,6 +316,8 @@ export function fxMoney(players) {
 }
 function pulseRow(el, up) {
   if (!el || !canAnimate(el)) return;
+  // background 是 paint 属性，逐帧重绘；RM 下直接跳过（审查 M3：这里是全 js 仅存的 paint WAAPI）
+  if (RM) return;
   const c = up ? 'rgba(127,174,110,.30)' : 'rgba(163,21,21,.32)';
   el.animate([{ background: c }, { background: 'transparent' }],
     { duration: 700 * SPEED, easing: 'ease-out' });
