@@ -7,7 +7,7 @@
   "main": "electron/main.js",
   "scripts": {
     "pretest": "node scripts/sync-www.mjs && node scripts/css-anim-audit.mjs",
-    "test": "node smoke.test.mjs",
+    "test": "node scripts/card-move-test.mjs && node smoke.test.mjs",
     "audit:css": "node scripts/css-anim-audit.mjs",
     "sync:www": "node scripts/sync-www.mjs",
     "voice:list": "node scripts/gen-voice.mjs --list",

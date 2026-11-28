@@ -1,11 +1,11 @@
 // 回合流程与游戏编排
 import { G, resetSession } from './state.js';
 import { TILES, positions, ALERTS, INTEL, FACTIONS, RUINS, shuffleBoard, resetBoardOrder, resetTiles } from './data.js';
-import { TILES_COUNT, JAIL_FEE, COLORS, SHORT, GAME_TITLE, MAX_TURNS, MAX_TURNS_CAMPAIGN } from './config.js';
+import { TILES_COUNT, JAIL_FEE, COLORS, SHORT, GAME_TITLE, MAX_TURNS, MAX_TURNS_CAMPAIGN, tileDisplayName } from './config.js';
 import {
   render, showMission, buildTokens, log, setDice, placeToken,
   setActionsHTML, showSetupScreen, showBlackMarket, getSlotAvatars, WASTELAND_EMOJI,
-  showChapterIntro, showCampaignEnding, showWin, showNukeLaunchConfirm, renderManage, showSpeedDieChoice, showHand,
+  showChapterIntro, showCampaignEnding, showWin, showNukeLaunchConfirm, renderManage, showSpeedDieChoice, showHand, showMoveCards,
   showRadiation, showBunker, setActiveTile, renderPlayers, fitBoard, repositionAllTokens
 } from './view.js';
 import {
@@ -26,7 +26,10 @@ import { getNarrativeSeed, applyNarrativeStart, formatNarrativeIntro } from './n
 import { setTtsEnabled, setTtsRate, unlockTts, cancelTts, preloadTTS, setVoiceSource, ttsSpeak } from './tts.js';
 import { canLaunchNuke, tryNukeKeyFromChipFactory, launchNuke } from './nuke.js';
 import { narrativeSpeakText, chapterClearSpeakText, GAMEOVER_LINES, choiceResultSpeakText } from './voice-lines.js';
-import { giveCard, randomCardId, applyForcedRoll } from './cards.js';
+import {
+  giveCard, randomCardId, applyForcedRoll,
+  moveDef, isMoveCard, activateMoveCard, consumeMoveCard, clearActiveMove, applyHoldfast, cardName, HAND_LIMIT
+} from './cards.js';
 
 export function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 function roll() { return [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)]; }
@@ -53,16 +56,48 @@ function isCurrentTurn(turnAt) {
   return turnAt === undefined || turnAt === G.turn;
 }
 
-async function animateDice(a, b) {
+async function animateDice(a, b, total) {
   setDice('掷骰中…');
   // UI 面板骰子动画始终播放
   const uiDice = rollDice3D(a, b);
   for (let i = 0; i < 4; i++) { sfx('roll'); await sleep(150); }
   await uiDice;
   sfx('roll');
-  setDice(`${a} + ${b} = ${a + b}`);
+  // total 缺省为两骰之和；行进卡的 bonus 不在骰面上，必须显式给出才不骗人
+  setDice(`${a} + ${b} = ${total != null ? total : a + b}`);
 }
-async function moveTokenAnim(p, steps) {
+/** 无骰可摇的行进卡（自选落点 / 固守）：用文字动画代替，避免出现 0 点骰子 */
+async function animateFixedSteps(text) {
+  setDice(text);
+  for (let i = 0; i < 3; i++) { sfx('roll'); await sleep(120); }
+  sfx('tick');
+}
+
+/**
+ * 掷骰（含行进卡消费）。返回 { plan }，plan 为 null 表示走默认 2d6。
+ * 双数判定只在默认骰子下成立——行进卡会改写移动规则，不能再沿用「两骰相等」当奖励。
+ */
+async function doRoll(p) {
+  const plan = consumeMoveCard(p);
+  let a = 0, b = 0, isDefault = false;
+  if (plan && plan.def.kind === 'dist') {
+    a = plan.a; b = plan.b; G.lastRoll = plan.steps;
+    await animateDice(a, b, plan.steps);
+  } else if (plan) {
+    G.lastRoll = plan.steps; b = plan.steps;
+    await animateFixedSteps(plan.def.kind === 'hold'
+      ? '⛺ 固守阵地，本回合不移动'
+      : `🎯 以「${cardName(plan.id)}」指定移动 ${plan.steps} 步`);
+  } else {
+    const r = applyForcedRoll(...roll());
+    a = r.a; b = r.b; G.lastRoll = r.a + r.b; isDefault = true;
+    await animateDice(a, b, G.lastRoll);
+  }
+  const dbl = isDefault && a === b && G.lastRoll > 0;
+  log(`${p.name} ${p.isAI ? '🤖 ' : ''}${plan ? `以「${cardName(plan.id)}」移动 ${G.lastRoll}` : `掷出 ${G.lastRoll}`}${dbl ? ' (双数)' : ''}`);
+  return { plan, a, b, isDefault };
+}
+async function moveTokenAnim(p, steps, skipSalary) {
   const old = p.pos;
   // 缓存棋盘格尺寸，避免每步都触发 getComputedStyle 强制重排
   const metrics = typeof getCellMetrics === 'function' ? getCellMetrics() : null;
@@ -93,7 +128,8 @@ async function moveTokenAnim(p, steps) {
   }
   settleTokenLean(p);
   landDust(p);
-  if (old + steps >= TILES_COUNT) {
+  // skipSalary：精确跃进的代价——绕过据点，不领补给
+  if (!skipSalary && old + steps >= TILES_COUNT) {
     const salary = Math.floor(G.SALARY * (G.SALARY_MULT || 1));
     p.caps += salary; sfx('good');
     log(`${p.name} 经过据点，补给 +${salary} 瓶盖`);
@@ -116,23 +152,26 @@ function settleTokenLean(p) {
 }
 async function humanRoll(p) {
   if (!G.awaitingRoll) return; G.awaitingRoll = false;
-  let { a, b } = applyForcedRoll(...roll()); await animateDice(a, b); G.lastRoll = a + b;
-  log(`${p.name} 掷出 ${a + b}${a === b ? ' (双数)' : ''}`);
-  await handleAfterRoll(p, a, b, false, G.turn);
+  const r = await doRoll(p);
+  await handleAfterRoll(p, r.a, r.b, false, G.turn, r.plan);
 }
 async function aiRoll(p) {
   const turnAt = G.turn;
   await sleep(400);
   if (!aliveInGame(p) || !isCurrentTurn(turnAt)) return;
-  let { a, b } = applyForcedRoll(...roll()); await animateDice(a, b); G.lastRoll = a + b;
-  log(`${p.name} 🤖 掷出 ${a + b}${a === b ? ' (双数)' : ''}`); await sleep(150);
+  const r = await doRoll(p);
+  await sleep(150);
   if (!aliveInGame(p) || !isCurrentTurn(turnAt)) return;
-  await handleAfterRoll(p, a, b, true, turnAt);
+  await handleAfterRoll(p, r.a, r.b, true, turnAt, r.plan);
 }
-async function handleAfterRoll(p, a, b, isAI, turnAt) {
+async function handleAfterRoll(p, a, b, isAI, turnAt, plan) {
   // 僵尸链防护：回合已推进或对局已结束 → 立即中止，不改变任何游戏状态
   if (!aliveInGame(p) || !isCurrentTurn(turnAt)) return;
-  if (a === b) p.doubles = (p.doubles || 0) + 1; else p.doubles = 0;
+  // 双数只在默认 2d6 下成立：行进卡改写了移动规则，继续沿用「两骰相等」会让
+  // 0 步行进之类的路径被误判成双数。隔离区流程不传 plan，行为与改动前一致。
+  const isDefault = !plan;
+  const isHold = !!(plan && plan.def.kind === 'hold');
+  if (isDefault && a === b) p.doubles = (p.doubles || 0) + 1; else p.doubles = 0;
   if (p.doubles >= 3) {
     const jailed = enterJail(p);
     log(jailed ? `${p.name} 连续三次双数，被关进隔离区！` : `${p.name} 连续三次双数，但「无法无天」生效，未被关押`);
@@ -140,39 +179,56 @@ async function handleAfterRoll(p, a, b, isAI, turnAt) {
     if (aliveInGame(p) && isCurrentTurn(turnAt)) endTurn(turnAt);
     return;
   }
-  const gotDouble = a === b && !p.inJail && !p.bankrupt;
+  const gotDouble = isDefault && a === b && !p.inJail && !p.bankrupt;
   if (gotDouble) p.extraRoll = true;
-  let steps = a + b;
-  // 「幸运开局」突变：本局首次掷骰额外前进
-  if (G.luckyDice && !p.luckyUsed) {
-    steps += G.luckyDice; p.luckyUsed = true;
-    log(`🎲 幸运开局：${p.name} 首次掷骰额外 +${G.luckyDice} 步`);
-  }
-  // 「超频骰」突变：付盖加步（人类弹窗选择，AI 自动决策）
-  if (G.speedDie && !p.inJail && !p.bankrupt) {
-    const extra = isAI ? aiSpeedDie(p) : await askSpeedDie(p);
-    if (extra > 0 && p.caps >= 30 * extra) {
-      p.caps -= 30 * extra; steps += extra;
-      log(`⚡ 超频骰：${p.name} +${extra} 步（-${30 * extra} 盖）`);
+  const steps = plan ? plan.steps : a + b;
+  // 固守：不移动、不触发落格结算。当前格在上一次落地时已结算过，再结算一次会重复收租/升级
+  if (!isHold) {
+    // 「幸运开局」突变：本局首次掷骰额外前进
+    if (G.luckyDice && !p.luckyUsed) {
+      steps += G.luckyDice; p.luckyUsed = true;
+      log(`🎲 幸运开局：${p.name} 首次掷骰额外 +${G.luckyDice} 步`);
     }
+    // 「超频骰」突变：付盖加步（人类弹窗选择，AI 自动决策）
+    if (G.speedDie && !p.inJail && !p.bankrupt) {
+      const extra = isAI ? aiSpeedDie(p) : await askSpeedDie(p);
+      if (extra > 0 && p.caps >= 30 * extra) {
+        p.caps -= 30 * extra; steps += extra;
+        log(`⚡ 超频骰：${p.name} +${extra} 步（-${30 * extra} 盖）`);
+      }
+    }
+    // 「绝境狂奔」突变：现金告急者跑得更快
+    if (G.brokeRush && p.caps < 200) {
+      steps += 3;
+      log(`🏃 绝境狂奔：${p.name} 现金告急，掷骰 +3 步`);
+    }
+    // 道具卡「急行军」：本回合掷骰额外步数
+    if (p.marchBonus) {
+      steps += p.marchBonus;
+      log(`🏃 急行军：额外 +${p.marchBonus} 步`);
+      p.marchBonus = 0;
+    }
+    // 稳步侦察：亮出前方若干格。信息就是这张卡的收益本体
+    if (plan && plan.info) {
+      const ahead = [];
+      for (let i = 1; i <= plan.info; i++) ahead.push(tileDisplayName(TILES[(p.pos + i) % TILES_COUNT]));
+      log(`🔭 ${p.name} 侦察前方：${ahead.join(' → ')}`);
+    }
+    // skipSalary：精确跃进绕路走了，跨过据点也不领补给（平衡自选落点的代价）
+    await moveTokenAnim(p, steps, !!(plan && plan.skipSalary));
+    if (!aliveInGame(p) || !isCurrentTurn(turnAt)) return;
+    const turnEnded = await resolveTile(p, { turnAt });   // 隔离区等分支会在内部结束回合，避免重复 endTurn
+    if (G.gameOver || turnEnded) return;
   }
-  // 「绝境狂奔」突变：现金告急者跑得更快
-  if (G.brokeRush && p.caps < 200) {
-    steps += 3;
-    log(`🏃 绝境狂奔：${p.name} 现金告急，掷骰 +3 步`);
-  }
-  // 道具卡「急行军」：本回合掷骰额外步数
-  if (p.marchBonus) {
-    steps += p.marchBonus;
-    log(`🏃 急行军：额外 +${p.marchBonus} 步`);
-    p.marchBonus = 0;
-  }
-  await moveTokenAnim(p, steps);
-  if (!aliveInGame(p) || !isCurrentTurn(turnAt)) return;
-  const turnEnded = await resolveTile(p, { turnAt });   // 隔离区等分支会在内部结束回合，避免重复 endTurn
-  if (G.gameOver || turnEnded) return;
   if (canLaunchNuke(p)) {
     if (isAI) { await launchNuke(p); return; }
+    return;
+  }
+  // 固守跳过了 resolveTile，也就没有落格面板可恢复。必须在这里显式收尾，
+  // 否则人类玩家会卡在没有任何按钮的状态。AI 直接推进回合。
+  if (isHold) {
+    render();
+    if (isAI) endTurn(turnAt); else afterHumanAction(p);
     return;
   }
   if (gotDouble && !p.bankrupt && isAI) {
@@ -233,13 +289,27 @@ function wireHandBtn(p) {
   const hb = document.getElementById('handBtn');
   if (hb) hb.onclick = () => showHand(p);
 }
+/** P1：行进方式按钮只在掷骰前、且本回合还没激活任何行进卡时出现 */
+function moveBtnHtml(p) {
+  if (!G.awaitingRoll || p.activeMove) return '';
+  const n = (Array.isArray(p.cards) ? p.cards : []).filter(id => isMoveCard(id)).length;
+  return n ? `<button class="alt" id="moveBtn">🧭 行进方式(${n})</button>` : '';
+}
+function moveActiveHtml(p) {
+  return p.activeMove ? `<span style="font-size:12px;color:var(--amber);align-self:center">🧭 ${cardName(p.activeMove.id)} 已生效</span>` : '';
+}
+function wireMoveBtn(p) {
+  const mb = document.getElementById('moveBtn');
+  if (mb) mb.onclick = () => showMoveCards(p);
+}
 
 /** 人类回合操作条统一入口：掷骰前显示掷骰条，掷骰后显示资产/道具/结束条 */
 export function humanActionUI(p) {
   G.turnPlayer = p;
   if (G.awaitingRoll) {
-    setActionsHTML('<button id="rollBtn">🎲 掷骰</button>' + handBtnHtml(p) + nukeBtnHtml(p));
+    setActionsHTML('<button id="rollBtn">🎲 掷骰</button>' + moveBtnHtml(p) + handBtnHtml(p) + nukeBtnHtml(p) + moveActiveHtml(p));
     document.getElementById('rollBtn').onclick = () => humanRoll(p);
+    wireMoveBtn(p);
     wireHandBtn(p);
     wireNukeBtn(p);
     return;
@@ -344,8 +414,15 @@ export function startGame() {
       moral: isAI ? 0 : (G.START_MORAL || 0), rollsTaken: 0, luckyUsed: false,
       avatar: av, flags: [], missionDone: [],
       cards: [], shield: 0, marchBonus: 0,
+      // P1 行进卡状态：activeMove = 已激活待消费的行进卡；holdfast = 本回合固守层数
+      activeMove: null, holdfast: 0,
       factionRep: rep
     });
+    // P1 卡牌行动层：每人（含 AI）固定发 2 张基础行进卡。
+    // 不发的话前期几乎摸不到行进卡，机制形同虚设；AI 也要有，否则它永远不用卡。
+    // 放在遗产随机卡之前，保证基础卡必得（上限 4，通常不会挤掉遗产卡）。
+    giveCard(G.players[G.players.length - 1], 'scout');
+    giveCard(G.players[G.players.length - 1], 'advance');
     // 遗产遗物「起始手牌」：数量由加成叠加决定（旧实现按布尔只发 1 张），且只给人类
     if (!isAI) {
       const startCards = Math.max(0, Math.floor(Number(G.START_CARDS) || 0));
@@ -710,6 +787,9 @@ export function targetWealthReached(p, net) {
 function endTurn(turnAt) {
   // 僵尸链防护：仅当前回合的链可以结算；turnAt 落后说明回合已被推进，忽略
   if (!isCurrentTurn(turnAt)) return;
+  // P1：固守与已激活的行进卡都是「本回合」状态，必须在回合边界清空，否则会跨回合残留。
+  // 放在所有分支之前：endTurn 有多条 return 路径，漏掉任何一条都会留下脏状态。
+  for (const pl of G.players) { pl.holdfast = 0; clearActiveMove(pl); }
   const me = G.players[G.current];
   if (G.mode === 'campaign' || G.mode === 'coop') {
     const human = G.players.find(p => !p.isAI);

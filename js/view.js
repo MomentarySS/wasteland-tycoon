@@ -11,7 +11,7 @@ export { renderManage, proposeTrade, applyTrade } from './view-manage.js';
 export { saveGame, loadGame } from './view-save.js';
 export {
   openModal, closeModal, showWin, showNukeWin, showNukeLaunchConfirm,
-  showMission, showBlackMarket, showSpeedDieChoice, showHand,
+  showMission, showBlackMarket, showSpeedDieChoice, showHand, showMoveCards,
   showRadiation, showBunker,
   showChapterIntro, showCampaignEnding
 } from './view-modal.js';

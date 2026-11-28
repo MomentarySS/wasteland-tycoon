@@ -800,10 +800,21 @@ const legacyAI = state.G.players.find(p => p.isAI);
 if (!legacyHuman || !legacyAI) throw new Error('遗产局应有人类与 AI');
 if (legacyHuman.getOut !== 1) throw new Error('人类应获得 1 张起始出狱卡，实际 ' + legacyHuman.getOut);
 if (legacyHuman.moral !== 2) throw new Error('人类起始道德应为 2，实际 ' + legacyHuman.moral);
-if (legacyHuman.cards.length !== 1) throw new Error('人类应有 1 张起始手牌，实际 ' + legacyHuman.cards.length);
+// 契约验证（确定性，不依赖随机结果）：
+// 每人固定发 scout/advance 各 1 张；遗产「起始手牌」只给人类且本例为 1 张。
+// 注意遗产随机卡本身也可能抽到行进卡，所以按「至少有各一张基础卡」+「总张数」验证，
+// 不能用「扣除基础卡后剩几张」——那样会把随机到的行进卡误算成基础卡。
+const countOf = (p, id) => (Array.isArray(p.cards) ? p.cards.filter(x => x === id).length : 0);
+if (countOf(legacyHuman, 'scout') < 1 || countOf(legacyHuman, 'advance') < 1) {
+  throw new Error('人类应持有 scout 与 advance 各至少 1 张，实际 ' + JSON.stringify(legacyHuman.cards));
+}
+if (countOf(legacyAI, 'scout') < 1 || countOf(legacyAI, 'advance') < 1) {
+  throw new Error('AI 也应持有 scout 与 advance 各至少 1 张，实际 ' + JSON.stringify(legacyAI.cards));
+}
+if (legacyHuman.cards.length !== 3) throw new Error('人类手牌应为 2 张基础行进卡 + 1 张遗产卡 = 3，实际 ' + legacyHuman.cards.length);
+if (legacyAI.cards.length !== 2) throw new Error('AI 手牌应为 2 张基础行进卡（无遗产卡），实际 ' + legacyAI.cards.length);
 if (legacyAI.getOut !== 0) throw new Error('AI 不应获得遗产出狱卡，实际 ' + legacyAI.getOut);
 if (legacyAI.moral !== 0) throw new Error('AI 不应获得遗产道德加成，实际 ' + legacyAI.moral);
-if (legacyAI.cards.length !== 0) throw new Error('AI 不应获得遗产手牌，实际 ' + legacyAI.cards.length);
 state.G.gameOver = true;
 console.log('遗产加成归属校验通过');
 

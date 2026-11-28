@@ -11,7 +11,8 @@ import { tryGrantNukeKey } from './nuke.js';
 import { FACTIONS as FACTION_LABELS, STEAL_PRICE } from './config.js';
 import { cardName, giveCard, randomCardId, canUseCard, removeCard, HAND_LIMIT, CARD_PRICE,
   applyShield, applyPlunder, applyDemolish, applyMarch,
-  applyEqualizer, applyDeed, applyRemoteDice } from './cards.js';
+  applyEqualizer, applyDeed, applyRemoteDice,
+  isMoveCard, activateMoveCard, MOVE_DEFS } from './cards.js';
 import {
   netWorth, isMonopoly, railRent, utilMult, rentDisplay, canUpgrade,
   aiBid, aiShouldBuy, aiTradeAccept, aiMissionChoice, aiUpgrade as aiUpgradeCheck,
@@ -86,6 +87,11 @@ export function payRent(p, t) {
   if (t.type === 'rail') r = railRent(t);
   else if (t.type === 'util') r = G.lastRoll * utilMult(t);
   else { r = propBaseRent(t, G.lastRoll); if (isMonopoly(t)) r *= 2; }
+  // P1 固守：地主本回合原地未动，租金 ×rentMult。整回合有效，回合边界统一清零（见 game.js endTurn）
+  if ((o.holdfast || 0) > 0 && t.owner === o.id) {
+    r = Math.floor(r * MOVE_DEFS.holdfast.rentMult);
+    log(`⛺ ${o.name} 固守：本次租金 ×${MOVE_DEFS.holdfast.rentMult}`);
+  }
   // 「连锁垄断」突变：同组每多一块地，该组租金 +15%
   if (G.rentSnowball && t.type === 'prop') {
     const ownedInGroup = TILES.filter(x => x.type === 'prop' && x.group === t.group && x.owner === t.owner).length;
@@ -312,11 +318,14 @@ export function aiBlackMarket(p) {
 /** AI 使用道具卡：在 AI 回合开始时调用，按简单阈值/概率决策 */
 export function aiUseCards(p) {
   if (!Array.isArray(p.cards) || !p.cards.length) return;
+  // P1：行进方式单独决策——一回合一张，且必须在掷骰前定下来，不能混进下面的通用道具循环
+  aiPickMoveCard(p);
   const alive = G.players.filter(x => x !== p && !x.bankrupt);
   if (!alive.length) return;
   const richest = alive.reduce((a, b) => (b.caps > a.caps ? b : a));
   const poorestSelf = p.caps <= Math.min(...alive.map(x => x.caps));
   for (const id of [...p.cards]) {
+    if (isMoveCard(id)) continue;              // 已由 aiPickMoveCard 处理
     if (!canUseCard(p, id)) continue;
     let use = false;
     switch (id) {
@@ -341,6 +350,52 @@ export function aiUseCards(p) {
       if (targets.length) applyDemolish(p, targets[Math.floor(Math.random() * targets.length)]);
     }
   }
+}
+
+/**
+ * P1：AI 选择本回合的行进方式。原则是「没明确好处就不用」——乱用会把好牌耗在无关回合上。
+ * 稀有卡只在能补全同组地产 / 抢到无主资产时才出手；落后时才猛冲；缺钱时才稳步侦察。
+ */
+export function aiPickMoveCard(p) {
+  if (p.activeMove || G.forcedRoll != null) return;
+  const ids = (Array.isArray(p.cards) ? p.cards : []).filter(isMoveCard);
+  if (!ids.length) return;
+  const isAsset = t => t && (t.type === 'prop' || t.type === 'rail' || t.type === 'util');
+  // 前方 maxSteps 格内的「值得精确落点」目标：能补全同组的无主地产，或无主铁路/设施
+  const findTarget = (maxSteps) => {
+    for (let s = 1; s <= maxSteps; s++) {
+      const t = TILES[(p.pos + s) % TILES_COUNT];
+      if (!isAsset(t) || t.owner !== null || p.caps < t.price) continue;
+      if (t.type === 'prop') {
+        const mine = TILES.filter(x => x.type === 'prop' && x.group === t.group && x.owner === p.id).length;
+        if (mine > 0) return s;
+      } else {
+        return s;
+      }
+    }
+    return 0;
+  };
+  let pick = null;
+  if (ids.includes('precision')) {
+    const s = findTarget(MOVE_DEFS.precision.max);
+    if (s) pick = { id: 'precision', steps: s };
+  }
+  if (!pick && ids.includes('raid')) {
+    const s = findTarget(MOVE_DEFS.raid.max);
+    if (s) pick = { id: 'raid', steps: s };
+  }
+  const myAssets = TILES.filter(t => isAsset(t) && t.owner === p.id).length;
+  if (!pick && ids.includes('holdfast') && myAssets >= 2) pick = { id: 'holdfast' };
+  if (!pick && ids.includes('scout') && p.caps < 300) pick = { id: 'scout' };
+  if (!pick && ids.includes('advance')) {
+    const others = G.players.filter(x => x !== p && !x.bankrupt);
+    const best = others.reduce((m, x) => Math.max(m, netWorth(x)), 0);
+    if (netWorth(p) < best) pick = { id: 'advance' };
+  }
+  if (!pick) return;
+  if (!canUseCard(p, pick.id, true)) return;
+  if (!activateMoveCard(p, pick.id, pick.steps)) return;
+  log(`🧭 ${p.name} 激活「${cardName(pick.id)}」`);
 }
 
 /** 辐射矿坑开采费。此前扣费在 rules.js、按钮门槛与文案在 view-modal.js 各存一份字面量。 */

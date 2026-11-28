@@ -25,7 +25,37 @@ export const CARDS = [
   { id: 'remote_dice', name: '遥控骰', icon: '🎲', rarity: 'rare', price: 150, desc: '指定下一次掷骰的点数和（2~12）' },
   { id: 'swap', name: '换地卡', icon: '🔄', rarity: 'epic', price: 200, desc: '与对手各选一块产权地对换' },
   { id: 'equalizer', name: '均富卡', icon: '⚖', rarity: 'epic', price: 200, desc: '全体存活玩家现金平均（致敬大富翁4）' },
+  // ---- 行进卡（P1 卡牌行动层）----
+  // 与普通道具卡的区别：它们在掷骰前替代默认的 2d6，改变的是「随机的分布形状」
+  // （普通/稀有）或直接给出落点（史诗）。强度分层的理由见
+  // docs/card-action-layer-design.md §3.1。
+  { id: 'scout', name: '稳步侦察', icon: '🔭', rarity: 'common', price: 90, desc: '本回合移动改为 1d6 + 4（5–10 步），并亮出前方 7 格' },
+  { id: 'advance', name: '猛冲', icon: '💨', rarity: 'common', price: 80, desc: '本回合移动改为 2d6 + 3（5–15 步）' },
+  { id: 'holdfast', name: '固守', icon: '⛺', rarity: 'rare', price: 140, desc: '本回合不移动；自己的地产被踩时租金 +50%' },
+  { id: 'raid', name: '突袭抢占', icon: '🎯', rarity: 'rare', price: 160, desc: '自选本回合移动 3–9 步' },
+  { id: 'precision', name: '精确跃进', icon: '📍', rarity: 'epic', price: 220, desc: '自选本回合移动 2–12 步；跨过据点时不领补给' },
 ];
+
+/**
+ * 行进卡元数据。kind 决定游戏层如何把它变成步数：
+ *  - 'dist'   掷 diceCount 个真骰；fixedSecond 给定时第二个骰子用固定值（如 1d6+4）；bonus 叠加到总步数
+ *  - 'choice' 玩家在 [min, max] 内自选步数
+ *  - 'hold'   不移动，改为给地产加 rentMult
+ *
+ * skipSalary：跨过起点（TILES_COUNT）时不发薪资。这是「精确落点」的代价——
+ * 棋盘途中格本来不结算（只有跨越起点有补给），所以必须用这个真实损失来平衡
+ * 确定性位移，否则自选落点是纯收益。见 docs/card-action-layer-design.md §3.3。
+ */
+export const MOVE_DEFS = {
+  scout:     { kind: 'dist', diceCount: 1, fixedSecond: 4, info: 7, label: '1d6 + 4（5–10 步）' },
+  advance:   { kind: 'dist', diceCount: 2, bonus: 3, label: '2d6 + 3（5–15 步）' },
+  holdfast:  { kind: 'hold', rentMult: 1.5, label: '不移动 · 地产租 +50%' },
+  raid:      { kind: 'choice', min: 3, max: 9, label: '自选 3–9 步' },
+  precision: { kind: 'choice', min: 2, max: 12, skipSalary: true, label: '自选 2–12 步 · 跨据点无补给' },
+};
+
+export function moveDef(id) { return MOVE_DEFS[id] || null; }
+export function isMoveCard(id) { return !!MOVE_DEFS[id]; }
 
 export function cardDef(id) { return CARDS.find(c => c.id === id) || null; }
 export function cardName(id) { const c = cardDef(id); return c ? c.name : id; }
@@ -58,12 +88,32 @@ export function removeCard(p, id) {
 }
 
 /** 当前时机能否使用（决定手牌弹窗中按钮是否可用） */
-export function canUseCard(p, id) {
+/**
+ * 当前时机能否使用。forAI：AI 在回合开始自行用卡时置 true——
+ * G.awaitingRoll 只在人类回合被置位，若卡住这个标志 AI 将永远用不了行进卡。
+ */
+export function canUseCard(p, id, forAI) {
+  const atRollPhase = !!forAI || !!G.awaitingRoll;
   const t = TILES[p.pos];
   switch (id) {
+    // 保持原语义：march / remote_dice 只认人类回合的 G.awaitingRoll，
+    // AI 从不主动用这两张（既有行为，不在 P1 范围内改变）
     case 'march':
+      return !!G.awaitingRoll;
+    // 遥控骰与行进卡互斥：两者都会改写本次移动，同时用会算出两套步数
     case 'remote_dice':
-      return !!G.awaitingRoll;                       // 只在掷骰前可用
+      return !!G.awaitingRoll && !p.activeMove;
+    // 行进卡：同样是掷骰前使用，但一回合只能激活一张（隔离区流程不会进入此分支）
+    case 'scout':
+    case 'advance':
+    case 'raid':
+    case 'precision':
+      return atRollPhase && !p.activeMove && G.forcedRoll == null;
+    case 'holdfast': {
+      if (!atRollPhase || p.activeMove || G.forcedRoll != null) return false;
+      // 没有任何地产时「固守」没有作用对象，直接禁用而不是让玩家空耗一张卡
+      return TILES.some(t => (t.type === 'prop' || t.type === 'rail' || t.type === 'util') && t.owner === p.id);
+    }
     case 'deed':
       return !!(t && (t.type === 'prop' || t.type === 'rail' || t.type === 'util') && t.owner == null);
     case 'demolish':
@@ -147,6 +197,57 @@ export function applyEqualizer(p) {
   if (alive.every(x => x.caps === avg)) return false;
   alive.forEach(x => { x.caps = avg; });
   log(`⚖ ${p.name} 使用均富卡！全体现金均分为 ${avg} 盖`);
+  return true;
+}
+
+// ---------------- 行进卡（P1 卡牌行动层） ----------------
+
+/**
+ * 激活一张行进卡。只记录选择，不产生随机也不移动——步数由游戏层按 MOVE_DEFS 计算，
+ * 这样「骰出什么」仍然发生在回合链里，可被动画与战报如实呈现。
+ * choice 类必须同时给出合法步数，否则视为无效。
+ */
+export function activateMoveCard(p, id, steps) {
+  if (!isMoveCard(id)) return false;
+  const def = MOVE_DEFS[id];
+  if (def.kind === 'choice') {
+    const v = Math.floor(Number(steps));
+    if (!Number.isFinite(v) || v < def.min || v > def.max) return false;
+    p.activeMove = { id, steps: v };
+  } else {
+    p.activeMove = { id, steps: null };
+  }
+  return true;
+}
+
+export function clearActiveMove(p) { if (p) p.activeMove = null; }
+
+/**
+ * 消费当前激活的行进卡，返回本次移动的步数计划；未激活任何卡则返回 null。
+ * rng 可注入以便单测（默认 1d6）。返回值统一带 def，供游戏层判断 skipSalary / info 等副作用。
+ */
+export function consumeMoveCard(p, rng) {
+  const m = p.activeMove;
+  if (!m) return null;
+  const def = MOVE_DEFS[m.id];
+  p.activeMove = null;
+  if (!def) return null;
+  removeCard(p, m.id);
+  const d6 = typeof rng === 'function' ? rng : () => 1 + Math.floor(Math.random() * 6);
+  if (def.kind === 'choice') {
+    return { id: m.id, a: 0, b: m.steps, steps: m.steps, skipSalary: !!def.skipSalary, def };
+  }
+  if (def.kind === 'hold') return { id: m.id, a: 0, b: 0, steps: 0, def };
+  const a = d6();
+  const b = def.fixedSecond != null ? def.fixedSecond : (def.diceCount >= 2 ? d6() : 0);
+  return { id: m.id, a, b, steps: a + b + (def.bonus || 0), info: def.info, skipSalary: !!def.skipSalary, def };
+}
+
+/** 固守：本回合自己地产被踩时租金 ×rentMult。一次性，回合结束清零（见 game.js endTurn）。 */
+export function applyHoldfast(p) {
+  const def = MOVE_DEFS.holdfast;
+  p.holdfast = (p.holdfast || 0) + 1;
+  log(`⛺ ${p.name} 固守阵地：本回合自己地产被踩租 ×${def.rentMult}`);
   return true;
 }
 

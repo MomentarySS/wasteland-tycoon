@@ -1,0 +1,173 @@
+#!/usr/bin/env node
+// P1 卡牌行动层 · 行进卡纯函数回归。
+// 只驱动 cards.js / rules.js / rules-core.js 的真实模块，不跑完整对局。
+//
+// 编码约定：本文件正文用 ASCII 字面量（卡 id、玩家名都是 ASCII），
+// 中文仅出现在注释里——与 scripts/subtype-test.mjs 同一考虑：
+// 避免任何一次性被 ANSI 重编码的工具重写本文件时吃掉字符串。
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { installDomStub, loadModule } from './dom-stub.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..');
+const { getEl } = installDomStub({ root: ROOT });
+
+const load = f => loadModule(ROOT, f);
+const cards = await load('cards.js');
+const state = await load('state.js');
+const rules = await load('rules.js');
+const subtypes = await load('subtypes.js');
+const data = await load('data.js');
+await data.loadContent();
+
+let pass = 0, fail = 0;
+const ok = (cond, msg) => {
+  if (cond) { pass++; console.log('  PASS: ' + msg); }
+  else { fail++; console.error('  FAIL: ' + msg); }
+};
+
+// ---------------- 1. 卡片注册与元数据 ----------------
+console.log('=== 行进卡注册 ===');
+const MOVE_IDS = ['scout', 'advance', 'holdfast', 'raid', 'precision'];
+for (const id of MOVE_IDS) {
+  ok(cards.cardDef(id), `${id} 已在 CARDS 注册`);
+  ok(cards.isMoveCard(id), `${id} 被识别为行进卡`);
+  ok(!!cards.moveDef(id), `${id} 有移动元数据`);
+}
+ok(Object.keys(cards.MOVE_DEFS).length === 5, `行进卡恰好 5 张（实际 ${Object.keys(cards.MOVE_DEFS).length}）`);
+ok(!cards.isMoveCard('march') && !cards.isMoveCard('shield'), '旧道具卡不被误判为行进卡');
+ok(cards.HAND_LIMIT === 4, `手牌上限仍为 4（实际 ${cards.HAND_LIMIT}）`);
+
+// 强度分层：普通档改分布、稀有档给确定性落点
+ok(cards.MOVE_DEFS.scout.kind === 'dist' && cards.MOVE_DEFS.advance.kind === 'dist',
+  '普通档 scout/advance 都是「改分布」');
+ok(cards.MOVE_DEFS.raid.kind === 'choice' && cards.MOVE_DEFS.precision.kind === 'choice',
+  '稀有档 raid/precision 都是「自选落点」');
+ok(cards.MOVE_DEFS.precision.skipSalary === true, '精确跃进带跨据点无补给的代价');
+
+// ---------------- 2. 激活边界 ----------------
+console.log('=== 激活校验 ===');
+const q = { cards: [], activeMove: null };
+ok(!cards.activateMoveCard(q, 'precision', 1), 'precision 拒绝小于下限的步数');
+ok(!cards.activateMoveCard(q, 'precision', 13), 'precision 拒绝大于上限的步数');
+ok(!cards.activateMoveCard(q, 'precision', Number.NaN), 'precision 拒绝 NaN');
+ok(!cards.activateMoveCard(q, 'march', 5), '非行进卡不能被激活');
+ok(cards.activateMoveCard(q, 'precision', 7), 'precision 接受合法步数 7');
+ok(q.activeMove && q.activeMove.steps === 7, '激活结果写入 activeMove.steps');
+
+// ---------------- 3. 消费与步数计算（注入 rng） ----------------
+console.log('=== 步数计算 ===');
+const mk = (id, rng) => ({ p: { cards: [id], activeMove: { id, steps: null } }, rng });
+{
+  const { p, rng } = mk('scout', () => 3);
+  const plan = cards.consumeMoveCard(p, rng);
+  ok(plan.steps === 7, `scout 1d6+4，d6=3 → 7（实际 ${plan && plan.steps}）`);
+  ok(p.cards.length === 0, 'scout 用后即消耗');
+  ok(p.activeMove === null, '消费后 activeMove 清空');
+}
+{
+  let n = 0; const seq = [2, 5];
+  const { p, rng } = mk('advance', () => seq[n++]);
+  const plan = cards.consumeMoveCard(p, rng);
+  ok(plan.steps === 10, `advance 2d6+3，骰 2/5 → 10（实际 ${plan && plan.steps}）`);
+}
+{
+  // choice 类的步数在「激活」时就定下，消费时直接用：构造要与真实路径一致
+  const p = { cards: ['precision'], activeMove: null };
+  cards.activateMoveCard(p, 'precision', 7);
+  const plan = cards.consumeMoveCard(p, () => 99);
+  ok(plan.steps === 7 && plan.skipSalary === true, 'precision 使用选定值并保留 skipSalary');
+  ok(plan.def.label.indexOf('无补给') > -1, '精确跃进文案标注了跨据点代价');
+}
+{
+  const { p } = mk('holdfast', () => 1);
+  const plan = cards.consumeMoveCard(p);
+  ok(plan.steps === 0 && plan.def.kind === 'hold', '固守步数为 0');
+}
+{
+  const { p } = mk('raid', () => 1);
+  p.activeMove = { id: 'raid', steps: 9 };
+  const plan = cards.consumeMoveCard(p);
+  ok(plan.steps === 9, 'raid 使用激活时选定的步数');
+}
+{
+  const none = cards.consumeMoveCard({ cards: [], activeMove: null }, () => 1);
+  ok(none === null, '未激活时 consume 返回 null');
+}
+
+// ---------------- 4. 使用时机 ----------------
+console.log('=== 使用时机 ===');
+const pl = { cards: ['scout'], pos: 0, activeMove: null };
+state.G.awaitingRoll = true;
+state.G.forcedRoll = null;
+ok(cards.canUseCard(pl, 'scout'), '掷骰前可用 scout');
+state.G.awaitingRoll = false;
+ok(!cards.canUseCard(pl, 'scout'), '非掷骰阶段不可用');
+ok(cards.canUseCard(pl, 'scout', true), 'AI 在回合开始自行用卡时不受 awaitingRoll 限制');
+state.G.forcedRoll = 7;
+ok(!cards.canUseCard(pl, 'scout', true), '遥控骰已锁定时行进卡互斥');
+state.G.forcedRoll = null;
+pl.activeMove = { id: 'scout', steps: null };
+ok(!cards.canUseCard(pl, 'advance', true), '已激活一张后本回合不能再激活另一张');
+ok(cards.canUseCard(pl, 'remote_dice', true) === false, '已激活行进卡后遥控骰不可用');
+// 固守需要至少一处地产
+state.G.awaitingRoll = true;
+ok(!cards.canUseCard({ cards: ['holdfast'], pos: 0, activeMove: null }, 'holdfast'),
+  '没有任何地产时「固守」禁用');
+
+// ---------------- 5. 固守的租金效果 ----------------
+console.log('=== 固守租金 ===');
+state.resetSession();
+const A = { id: 0, name: 'A', short: 'a', caps: 1000, shield: 0, moral: 0, bankrupt: false, isAI: true };
+const B = { id: 1, name: 'B', short: 'b', caps: 1000, holdfast: 0, bankrupt: false, isAI: true };
+state.G.players = [A, B];
+state.G.lastRoll = 6;
+const t = data.TILES.find(x => x.type === 'prop');
+t.owner = 1; t.level = 0; t.mortgaged = false; delete t.subType;
+const base = subtypes.propBaseRent(t, 6);
+rules.payRent(A, t);
+const paidNormal = 1000 - A.caps;
+ok(paidNormal === base, `无固守时租金 ${paidNormal} == 基础 ${base}`);
+A.caps = 1000;
+B.holdfast = 1;
+rules.payRent(A, t);
+const paidHold = 1000 - A.caps;
+ok(paidHold === Math.floor(base * 1.5), `固守时租金 ${paidHold} == ${Math.floor(base * 1.5)}`);
+B.holdfast = 0;
+A.caps = 1000;
+rules.payRent(A, t);
+ok(1000 - A.caps === base, '固守清零后租金回到基础值');
+
+// ---------------- 6. UI 接线（DOM 桩，只验证「点得到、激活成功」） ----------------
+// 掷骰之后的整条回合链已由 smoke.test.mjs 覆盖，这里不重复推进，避免与它互相干扰。
+console.log('=== UI 接线 ===');
+const view = await load('view.js');
+const game = await load('game.js');
+view.initView(); view.buildSetup();
+getEl('mode').value = 'versus';
+getEl('slot0').value = 'human';
+getEl('slot1').value = 'ai';
+getEl('slot2').value = 'off';
+getEl('slot3').value = 'off';
+getEl('startCaps').value = '1500';
+getEl('target').value = '0';
+state.resetSession();
+data.TILES.forEach(t => { if ('owner' in t) { t.owner = null; t.level = 0; t.mortgaged = false; } });
+game.startGame();
+
+const human = state.G.players.find(p => !p.isAI);
+ok(!!human, '开局后存在人类玩家');
+ok(state.G.awaitingRoll === true, '人类先手进入待掷骰状态');
+ok(!!getEl('moveBtn'), '操作条出现「行进方式」按钮');
+const before = human.cards.length;
+getEl('moveBtn').onclick && getEl('moveBtn').onclick();
+ok(!!getEl('mv0'), '点击后弹出进卡面板并列出卡牌');
+getEl('mv0').onclick && getEl('mv0').onclick();
+ok(human.activeMove !== null && human.activeMove !== undefined, '点击使用后 activeMove 已记录');
+ok(human.cards.length === before, '激活阶段不消耗卡牌（消费发生在掷骰时）');
+
+// ---------------- 结果 ----------------
+console.log(`\n${fail === 0 ? '✅' : '❌'} CARD-MOVE TEST ${fail === 0 ? 'PASSED' : 'FAILED'} — pass=${pass} fail=${fail}`);
+process.exitCode = fail === 0 ? 0 : 1;
+process.exit(process.exitCode);

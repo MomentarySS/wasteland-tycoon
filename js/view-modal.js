@@ -18,7 +18,8 @@ import { isChainMission, isFactionMission, isNukeMission } from './missions.js';
 import { radiationMine, bunkerRest, bunkerFortify, blackMarketBuyCard, MINE_COST_DEEP, MINE_COST_SHALLOW } from './rules.js';
 import { cardDef, canUseCard, removeCard, HAND_LIMIT, CARD_PRICE,
   applyPass, applyShield, applyPardon, applyPlunder, applyMarch, applyDeed,
-  applyDemolish, applySwap, applyEqualizer, applyRemoteDice } from './cards.js';
+  applyDemolish, applySwap, applyEqualizer, applyRemoteDice,
+  isMoveCard, moveDef, activateMoveCard, cardName } from './cards.js';
 
 let modal, modalBox, winEl;
 
@@ -204,6 +205,71 @@ export function showHand(p) {
     const el = document.getElementById('uc' + i);
     if (el) el.onclick = () => useHandCard(p, id);
   });
+}
+
+// ---------------- P1 行进方式 ----------------
+
+/** 列出手中可用的行进卡，选一张替代本次掷骰。一回合只能激活一张。 */
+export function showMoveCards(p) {
+  const ids = (Array.isArray(p.cards) ? p.cards : []).filter(id => isMoveCard(id));
+  if (!ids.length) {
+    openModal(`<div class="deckTag" style="color:var(--tech)">🧭 行进方式</div>
+      <h2 style="color:var(--tech);text-align:center">没有可用行进卡</h2>
+      <div class="evtText">手牌中没有任何行进卡。黑市淘卡、事件奖励与地产奖励都可能获得。</div>
+      <div id="modalActions" style="margin-top:14px"><button class="alt" id="hdClose">关闭</button></div>`);
+    document.getElementById('hdClose').onclick = () => closeModal();
+    return;
+  }
+  const rows = ids.map((id, i) => {
+    const c = cardDef(id);
+    if (!c) return '';
+    const usable = canUseCard(p, id);
+    return `<div class="row" style="justify-content:flex-start;gap:8px;border-bottom:1px dotted #1d2426;padding:5px 0">
+      <span style="font-size:20px;flex:0 0 auto">${c.icon}</span>
+      <span style="flex:1 1 auto;min-width:0;font-size:12px;line-height:1.4"><b style="color:var(--amber)">${c.name}</b><br><span style="color:#9fb0a6">${c.desc}</span></span>
+      <button id="mv${i}" ${usable ? '' : 'disabled'} style="flex:0 0 auto">使用</button></div>`;
+  }).join('');
+  openModal(`<div class="deckTag" style="color:var(--tech)">🧭 行进方式</div>
+    <h2 style="color:var(--tech);text-align:center">选择本回合移动方式</h2>
+    <div>${rows}</div>
+    <div class="moralHint">一回合只能激活一张；激活后本次移动即按它结算，且本回合不能再改用遥控骰</div>
+    <div id="modalActions" style="margin-top:14px"><button class="alt" id="hdClose">取消</button></div>`);
+  haptic('light');
+  document.getElementById('hdClose').onclick = () => { closeModal(); humanActionUI(p); };
+  ids.forEach((id, i) => {
+    const el = document.getElementById('mv' + i);
+    if (el) el.onclick = () => pickMoveSteps(p, id);
+  });
+}
+
+/** 选步数（choice 类行进卡）；dist / hold 类不需要选，直接激活 */
+function pickMoveSteps(p, id) {
+  const def = moveDef(id);
+  if (!def) { closeModal(); humanActionUI(p); return; }
+  if (def.kind !== 'choice') { activateMoveAndBack(p, id); return; }
+  const btns = [];
+  for (let s = def.min; s <= def.max; s++) btns.push(`<button id="ms${s}" style="min-width:44px">${s}</button>`);
+  openModal(`<div class="deckTag" style="color:var(--tech)">🧭 ${cardDef(id).name}</div>
+    <h2 style="color:var(--tech);text-align:center">指定移动步数</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:12px">${btns.join('')}</div>
+    ${def.skipSalary ? '<div class="moralHint">精确跃进绕过据点：跨过起点时不领补给</div>' : ''}
+    <div id="modalActions" style="margin-top:14px"><button class="alt" id="hdClose">取消</button></div>`);
+  document.getElementById('hdClose').onclick = () => { closeModal(); humanActionUI(p); };
+  for (let s = def.min; s <= def.max; s++) {
+    const el = document.getElementById('ms' + s);
+    if (el) el.onclick = () => { closeModal(); activateMoveAndBack(p, id, s); };
+  }
+}
+
+function activateMoveAndBack(p, id, steps) {
+  if (activateMoveCard(p, id, steps)) {
+    sfx('good');
+    log(`🧭 ${p.name} 激活「${cardName(id)}」，本次移动将按它结算`);
+  } else {
+    log(`⚠ 「${cardName(id)}」无法在此时机使用`);
+  }
+  render();
+  humanActionUI(p);
 }
 
 /** 使用一张手牌：无目标卡直接生效；目标卡进入二级选择 */
