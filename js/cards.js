@@ -112,7 +112,7 @@ export function canUseCard(p, id, forAI) {
     case 'holdfast': {
       if (!atRollPhase || p.activeMove || G.forcedRoll != null) return false;
       // 没有任何地产时「固守」没有作用对象，直接禁用而不是让玩家空耗一张卡
-      return TILES.some(t => (t.type === 'prop' || t.type === 'rail' || t.type === 'util') && t.owner === p.id);
+      return TILES.some(x => (x.type === 'prop' || x.type === 'rail' || x.type === 'util') && x.owner === p.id);
     }
     case 'deed':
       return !!(t && (t.type === 'prop' || t.type === 'rail' || t.type === 'util') && t.owner == null);
@@ -230,8 +230,14 @@ export function consumeMoveCard(p, rng) {
   const m = p.activeMove;
   if (!m) return null;
   const def = MOVE_DEFS[m.id];
+  if (!def) {
+    // 元数据缺失 = 激活态已不可信：清掉激活但不扣卡（卡还在手里，玩家可重试）。
+    // 正常路径不可达（activateMoveCard 已挡），防御存档手改 id 的场景（审查 2026-11-28）。
+    log(`⚠ 未知行进卡「${m.id}」已忽略`);
+    p.activeMove = null;
+    return null;
+  }
   p.activeMove = null;
-  if (!def) return null;
   removeCard(p, m.id);
   const d6 = typeof rng === 'function' ? rng : () => 1 + Math.floor(Math.random() * 6);
   if (def.kind === 'choice') {

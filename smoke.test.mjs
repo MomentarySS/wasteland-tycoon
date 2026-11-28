@@ -811,8 +811,15 @@ if (countOf(legacyHuman, 'scout') < 1 || countOf(legacyHuman, 'advance') < 1) {
 if (countOf(legacyAI, 'scout') < 1 || countOf(legacyAI, 'advance') < 1) {
   throw new Error('AI 也应持有 scout 与 advance 各至少 1 张，实际 ' + JSON.stringify(legacyAI.cards));
 }
-if (legacyHuman.cards.length !== 3) throw new Error('人类手牌应为 2 张基础行进卡 + 1 张遗产卡 = 3，实际 ' + legacyHuman.cards.length);
+// 人类总数 = 2 张基础卡 + 实际遗产加成数：START_CARDS 会被多个 start_card 类遗物叠加
+// （legacy.js 用 += 累加），写死 3 会在未来多解锁一个遗物时假失败（审查 2026-11-28）
+const expectHumanCards = 2 + Math.max(0, Math.floor(Number(state.G.START_CARDS) || 0));
+if (legacyHuman.cards.length !== expectHumanCards) throw new Error(`人类手牌应为 2 张基础行进卡 + ${state.G.START_CARDS} 张遗产卡 = ${expectHumanCards}，实际 ` + legacyHuman.cards.length);
 if (legacyAI.cards.length !== 2) throw new Error('AI 手牌应为 2 张基础行进卡（无遗产卡），实际 ' + legacyAI.cards.length);
+// AI 不领遗产随机卡，构成是确定的：恰好 scout/advance 各 1（审查 2026-11-28）
+if (countOf(legacyAI, 'scout') !== 1 || countOf(legacyAI, 'advance') !== 1) {
+  throw new Error('AI 手牌应恰好为 scout/advance 各 1 张，实际 ' + JSON.stringify(legacyAI.cards));
+}
 if (legacyAI.getOut !== 0) throw new Error('AI 不应获得遗产出狱卡，实际 ' + legacyAI.getOut);
 if (legacyAI.moral !== 0) throw new Error('AI 不应获得遗产道德加成，实际 ' + legacyAI.moral);
 state.G.gameOver = true;

@@ -378,14 +378,17 @@ export function aiPickMoveCard(p) {
   let pick = null;
   if (ids.includes('precision')) {
     const s = findTarget(MOVE_DEFS.precision.max);
-    if (s) pick = { id: 'precision', steps: s };
+    // skipSalary：跨过起点会白丢 200 补给，AI 不为这种落点买单（审查 2026-11-28）
+    if (s && (p.pos + s) < TILES_COUNT) pick = { id: 'precision', steps: s };
   }
   if (!pick && ids.includes('raid')) {
     const s = findTarget(MOVE_DEFS.raid.max);
     if (s) pick = { id: 'raid', steps: s };
   }
   const myAssets = TILES.filter(t => isAsset(t) && t.owner === p.id).length;
-  if (!pick && ids.includes('holdfast') && myAssets >= 2) pick = { id: 'holdfast' };
+  // 门槛与 canUseCard 对齐（至少 1 处地产）：否则 1 处地产时会选 holdfast 又被
+  // canUseCard 拒掉，且不回落到 scout/advance，白扔一次决策（审查 2026-11-28）
+  if (!pick && ids.includes('holdfast') && myAssets >= 1) pick = { id: 'holdfast' };
   if (!pick && ids.includes('scout') && p.caps < 300) pick = { id: 'scout' };
   if (!pick && ids.includes('advance')) {
     const others = G.players.filter(x => x !== p && !x.bankrupt);

@@ -2,9 +2,9 @@
 // P1 卡牌行动层 · 行进卡纯函数回归。
 // 只驱动 cards.js / rules.js / rules-core.js 的真实模块，不跑完整对局。
 //
-// 编码约定：本文件正文用 ASCII 字面量（卡 id、玩家名都是 ASCII），
-// 中文仅出现在注释里——与 scripts/subtype-test.mjs 同一考虑：
-// 避免任何一次性被 ANSI 重编码的工具重写本文件时吃掉字符串。
+// 编码约定：逻辑依赖的中文字符串字面量一律 \uXXXX 转义（如卡文案关键词比对），
+// 注释与断言失败消息可用中文——与 scripts/subtype-test.mjs 同一考虑：
+// 避免被 ANSI 重编码的工具重写本文件时吃掉字符串、或让断言静默失真。
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installDomStub, loadModule } from './dom-stub.mjs';
@@ -78,7 +78,7 @@ const mk = (id, rng) => ({ p: { cards: [id], activeMove: { id, steps: null } }, 
   cards.activateMoveCard(p, 'precision', 7);
   const plan = cards.consumeMoveCard(p, () => 99);
   ok(plan.steps === 7 && plan.skipSalary === true, 'precision 使用选定值并保留 skipSalary');
-  ok(plan.def.label.indexOf('无补给') > -1, '精确跃进文案标注了跨据点代价');
+  ok(plan.def.label.indexOf('\u65e0\u8865\u7ed9') > -1, 'precision label marks the no-salary cost');
 }
 {
   const { p } = mk('holdfast', () => 1);
@@ -86,10 +86,11 @@ const mk = (id, rng) => ({ p: { cards: [id], activeMove: { id, steps: null } }, 
   ok(plan.steps === 0 && plan.def.kind === 'hold', '固守步数为 0');
 }
 {
-  const { p } = mk('raid', () => 1);
-  p.activeMove = { id: 'raid', steps: 9 };
+  // 与真实路径一致：走 activateMoveCard（choice 类在此校验 min/max），不要手工构造 activeMove
+  const p = { cards: ['raid'], activeMove: null };
+  cards.activateMoveCard(p, 'raid', 9);
   const plan = cards.consumeMoveCard(p);
-  ok(plan.steps === 9, 'raid 使用激活时选定的步数');
+  ok(plan.steps === 9, 'raid 经 activateMoveCard 激活后消费步数正确');
 }
 {
   const none = cards.consumeMoveCard({ cards: [], activeMove: null }, () => 1);
@@ -129,15 +130,23 @@ const base = subtypes.propBaseRent(t, 6);
 rules.payRent(A, t);
 const paidNormal = 1000 - A.caps;
 ok(paidNormal === base, `无固守时租金 ${paidNormal} == 基础 ${base}`);
+// 期望倍率读 MOVE_DEFS 而非硬编码 1.5：否则 rentMult 被误改时断言照样通过（审查 2026-11-28）
+const holdMult = cards.MOVE_DEFS.holdfast.rentMult;
 A.caps = 1000;
 B.holdfast = 1;
 rules.payRent(A, t);
 const paidHold = 1000 - A.caps;
-ok(paidHold === Math.floor(base * 1.5), `固守时租金 ${paidHold} == ${Math.floor(base * 1.5)}`);
+ok(paidHold === Math.floor(base * holdMult), `固守时租金 ${paidHold} == 基础×${holdMult} = ${Math.floor(base * holdMult)}`);
 B.holdfast = 0;
 A.caps = 1000;
 rules.payRent(A, t);
 ok(1000 - A.caps === base, '固守清零后租金回到基础值');
+// 边界：固守只对「地主本人」生效——非持有者的 holdfast 不得影响租金判定（审查 2026-11-28）
+A.holdfast = 1;
+A.caps = 1000;
+rules.payRent(A, t);
+ok(1000 - A.caps === base, '非地主的固守不影响租金');
+A.holdfast = 0;
 
 // ---------------- 6. UI 接线（DOM 桩，只验证「点得到、激活成功」） ----------------
 // 掷骰之后的整条回合链已由 smoke.test.mjs 覆盖，这里不重复推进，避免与它互相干扰。
@@ -151,6 +160,7 @@ getEl('slot1').value = 'ai';
 getEl('slot2').value = 'off';
 getEl('slot3').value = 'off';
 getEl('startCaps').value = '1500';
+getEl('salary').value = '200';
 getEl('target').value = '0';
 state.resetSession();
 data.TILES.forEach(t => { if ('owner' in t) { t.owner = null; t.level = 0; t.mortgaged = false; } });
@@ -164,7 +174,9 @@ const before = human.cards.length;
 getEl('moveBtn').onclick && getEl('moveBtn').onclick();
 ok(!!getEl('mv0'), '点击后弹出进卡面板并列出卡牌');
 getEl('mv0').onclick && getEl('mv0').onclick();
-ok(human.activeMove !== null && human.activeMove !== undefined, '点击使用后 activeMove 已记录');
+// 断言精确到卡与字段，而非仅“存在 activeMove”——否则 mv0 接错卡也发现不了（审查 2026-11-28）
+ok(human.activeMove && human.activeMove.id === 'scout', '点击 mv0 激活的是 scout');
+ok(human.activeMove && human.activeMove.steps === null, 'dist 类激活时 steps 为 null（步数掷骰时才定）');
 ok(human.cards.length === before, '激活阶段不消耗卡牌（消费发生在掷骰时）');
 
 // ---------------- 结果 ----------------

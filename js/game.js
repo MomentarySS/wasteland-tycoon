@@ -28,7 +28,7 @@ import { canLaunchNuke, tryNukeKeyFromChipFactory, launchNuke } from './nuke.js'
 import { narrativeSpeakText, chapterClearSpeakText, GAMEOVER_LINES, choiceResultSpeakText } from './voice-lines.js';
 import {
   giveCard, randomCardId, applyForcedRoll,
-  moveDef, isMoveCard, activateMoveCard, consumeMoveCard, clearActiveMove, applyHoldfast, cardName, HAND_LIMIT
+  isMoveCard, activateMoveCard, consumeMoveCard, clearActiveMove, applyHoldfast, cardName
 } from './cards.js';
 
 export function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -181,7 +181,9 @@ async function handleAfterRoll(p, a, b, isAI, turnAt, plan) {
   }
   const gotDouble = isDefault && a === b && !p.inJail && !p.bankrupt;
   if (gotDouble) p.extraRoll = true;
-  const steps = plan ? plan.steps : a + b;
+  // 必须是 let：下方突变修正（幸运开局/超频骰/绝境狂奔/急行军）都会 steps +=，
+  // 用 const 会在任一修正触发时抛 TypeError 打断回合链（审查 2026-11-28 发现）
+  let steps = plan ? plan.steps : a + b;
   // 固守：不移动、不触发落格结算。当前格在上一次落地时已结算过，再结算一次会重复收租/升级
   if (!isHold) {
     // 「幸运开局」突变：本局首次掷骰额外前进
@@ -220,15 +222,23 @@ async function handleAfterRoll(p, a, b, isAI, turnAt, plan) {
     const turnEnded = await resolveTile(p, { turnAt });   // 隔离区等分支会在内部结束回合，避免重复 endTurn
     if (G.gameOver || turnEnded) return;
   }
-  if (canLaunchNuke(p)) {
-    if (isAI) { await launchNuke(p); return; }
+  // 固守收尾必须在核弹判定之前：holdfast 跳过了 resolveTile（没有落格面板），
+  // 若让 canLaunchNuke 的裸 return 先执行，集齐密钥的固守玩家会卡在无按钮状态（审查 2026-11-28）。
+  // 固守效果在此接线：applyHoldfast 写入 p.holdfast，payRent 按 it 加成，endTurn 统一清零。
+  // 人类收尾用 afterHumanAction——它的操作条自带核弹按钮，玩家自行决定是否发射。
+  if (isHold) {
+    applyHoldfast(p);
+    render();
+    if (isAI) {
+      if (canLaunchNuke(p)) { await launchNuke(p); return; }
+      endTurn(turnAt);
+    } else {
+      afterHumanAction(p);
+    }
     return;
   }
-  // 固守跳过了 resolveTile，也就没有落格面板可恢复。必须在这里显式收尾，
-  // 否则人类玩家会卡在没有任何按钮的状态。AI 直接推进回合。
-  if (isHold) {
-    render();
-    if (isAI) endTurn(turnAt); else afterHumanAction(p);
+  if (canLaunchNuke(p)) {
+    if (isAI) { await launchNuke(p); return; }
     return;
   }
   if (gotDouble && !p.bankrupt && isAI) {

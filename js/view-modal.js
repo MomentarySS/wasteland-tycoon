@@ -217,7 +217,7 @@ export function showMoveCards(p) {
       <h2 style="color:var(--tech);text-align:center">没有可用行进卡</h2>
       <div class="evtText">手牌中没有任何行进卡。黑市淘卡、事件奖励与地产奖励都可能获得。</div>
       <div id="modalActions" style="margin-top:14px"><button class="alt" id="hdClose">关闭</button></div>`);
-    document.getElementById('hdClose').onclick = () => closeModal();
+    document.getElementById('hdClose').onclick = () => { closeModal(); humanActionUI(p); };
     return;
   }
   const rows = ids.map((id, i) => {
@@ -246,7 +246,9 @@ export function showMoveCards(p) {
 function pickMoveSteps(p, id) {
   const def = moveDef(id);
   if (!def) { closeModal(); humanActionUI(p); return; }
-  if (def.kind !== 'choice') { activateMoveAndBack(p, id); return; }
+  // 非 choice 类也要先关弹窗：activateMoveAndBack 只恢复操作条不关弹窗，
+  // 漏了它弹窗会盖住掷骰条（choice 分支在选点时已关，审查 2026-11-28）
+  if (def.kind !== 'choice') { closeModal(); activateMoveAndBack(p, id); return; }
   const btns = [];
   for (let s = def.min; s <= def.max; s++) btns.push(`<button id="ms${s}" style="min-width:44px">${s}</button>`);
   openModal(`<div class="deckTag" style="color:var(--tech)">🧭 ${cardDef(id).name}</div>
