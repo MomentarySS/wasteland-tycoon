@@ -258,6 +258,9 @@ export async function takeTurn() {
   if (G.gameOver) return;
   const p = G.players[G.current];
   const turnAt = G.turn;
+  // P1 固守：加成窗口是「自己回合结束 → 自己下一个回合开始」，在这里清零而不是 endTurn——
+  // 在 endTurn 清的话，别人踩中自己地产时 holdfast 早已归零，加成永远读不到。
+  p.holdfast = 0;
   p.extraRoll = false;
   if (p.bankrupt) { nextPlayer(); return; }
   // 每回合突变效果：和平主义补贴 / 道德困境流失
@@ -797,9 +800,11 @@ export function targetWealthReached(p, net) {
 function endTurn(turnAt) {
   // 僵尸链防护：仅当前回合的链可以结算；turnAt 落后说明回合已被推进，忽略
   if (!isCurrentTurn(turnAt)) return;
-  // P1：固守与已激活的行进卡都是「本回合」状态，必须在回合边界清空，否则会跨回合残留。
+  // P1：已激活的行进卡是「本回合」状态，必须在回合边界清空，否则会跨回合残留。
   // 放在所有分支之前：endTurn 有多条 return 路径，漏掉任何一条都会留下脏状态。
-  for (const pl of G.players) { pl.holdfast = 0; clearActiveMove(pl); }
+  // 固守（holdfast）故意不在这里清：它的加成要覆盖「别人踩中自己地产」的那几个回合，
+  // 改为在自己的下一个回合开始时清零（见 takeTurn）。
+  for (const pl of G.players) { clearActiveMove(pl); }
   const me = G.players[G.current];
   if (G.mode === 'campaign' || G.mode === 'coop') {
     const human = G.players.find(p => !p.isAI);

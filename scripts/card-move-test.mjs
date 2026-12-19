@@ -118,6 +118,8 @@ ok(!cards.canUseCard({ cards: ['holdfast'], pos: 0, activeMove: null }, 'holdfas
   '没有任何地产时「固守」禁用');
 
 // ---------------- 5. 固守的租金效果 ----------------
+// 注意：本段只验证「倍率取数」——手工置 B.holdfast = 1 再调 payRent，绕开了回合链。
+// 固守在真实回合链里能否被读到（跨回合存活）由 scripts/move-card-turn-test.mjs 覆盖。
 console.log('=== 固守租金 ===');
 state.resetSession();
 const A = { id: 0, name: 'A', short: 'a', caps: 1000, shield: 0, moral: 0, bankrupt: false, isAI: true };
