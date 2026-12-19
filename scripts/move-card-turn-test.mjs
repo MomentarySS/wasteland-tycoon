@@ -24,6 +24,12 @@ view.initView();
 view.buildSetup();
 
 const G = state.G;
+// 未捕获异常必须显式收集：默认行为是直接崩进程，这里改成记录 + 末尾断言，
+// 否则「回合链被打断」只会表现为少跑几个回合（与 smoke.test.mjs 同一考虑）。
+const errors = [];
+process.on('unhandledRejection', e => { errors.push(String((e && e.stack) || e)); });
+process.on('uncaughtException', e => { errors.push(String((e && e.stack) || e)); });
+
 let pass = 0, fail = 0;
 const ok = (cond, msg) => {
   if (cond) { pass++; console.log('  PASS: ' + msg); }
@@ -172,7 +178,126 @@ ok(doubler.doubles === 2, `行进卡回合不清零已有双数计数（实际 $
 G.gameOver = true;
 await tick();
 
+// ---------------- 5. 突变 × 行进卡（const steps 回归门） ----------------
+console.log('=== 突变 × 行进卡 ===');
+startVersus(2);
+const mutIdx = G.current;
+const mutP = G.players[mutIdx];
+G.luckyDice = 3;            // 幸运开局：首次掷骰额外步数
+G.brokeRush = true;         // 绝境狂奔：现金 < 200 时 +3 步
+mutP.caps = 150;
+mutP.activeMove = { id: 'advance', steps: null };
+mutP.cards.push('advance');
+const posBefore = mutP.pos;
+ok(await until(() => G.current !== mutIdx), '突变 + 行进卡回合正常结束（回合链未被打断）');
+const delta = (((mutP.pos - posBefore) % data.TILES.length) + data.TILES.length) % data.TILES.length;
+ok(delta > 0, `玩家确实移动了（位移 ${delta}）`);
+G.gameOver = true;
+await tick();
+
+startVersus(2);
+const sdIdx = G.current;
+const sdP = G.players[sdIdx];
+G.speedDie = true;          // 超频骰：AI 自动决策是否付费加步
+sdP.activeMove = { id: 'advance', steps: null };
+sdP.cards.push('advance');
+ok(await until(() => G.current !== sdIdx), '超频骰 + 行进卡回合正常结束');
+G.gameOver = true;
+await tick();
+
+// ---------------- 6. 隔离区 ----------------
+console.log('=== 隔离区 ===');
+getEl('mode').value = 'versus';
+getEl('slot0').value = 'human';
+getEl('slot1').value = 'ai';
+getEl('slot2').value = 'off';
+getEl('slot3').value = 'off';
+getEl('startCaps').value = '1500';
+getEl('target').value = '0';
+data.TILES.forEach(t => { if ('owner' in t) { t.owner = null; t.level = 0; t.mortgaged = false; } });
+game.startGame();
+const jailHuman = G.players.find(p => !p.isAI);
+jailHuman.inJail = true; jailHuman.jailTurns = 0;
+await game.takeTurn();
+ok(G.awaitingRoll === false, '隔离区面板不置 awaitingRoll');
+// DOM 桩按 id 自动造元素，getEl('moveBtn') 恒为真——必须看操作条实际 HTML
+ok(!String(getEl('actions').innerHTML || '').includes('moveBtn'),
+  '隔离区操作条没有「行进方式」入口');
+ok(!cards.canUseCard(jailHuman, 'scout'), '隔离区回合不能用行进卡');
+const jb2 = getEl('jb2');
+jb2 && jb2.onclick && jb2.onclick();     // 付保释
+await tick();
+ok(jailHuman.inJail === false && G.awaitingRoll === true, '保释后回到掷骰阶段');
+ok(cards.canUseCard(jailHuman, 'scout'), '保释后行进卡恢复可用');
+G.gameOver = true;
+await tick();
+
+// AI 被关押时预设的 activeMove 不能跨回合残留
+startVersus(2);
+const aIdx = G.current;
+const bIdx = (aIdx + 1) % 2;
+const jailed = G.players[bIdx];
+jailed.inJail = true; jailed.jailTurns = 0;
+jailed.activeMove = { id: 'scout', steps: null };
+ok(await until(() => G.current === bIdx), '轮到被关押的 AI');
+ok(await until(() => G.current !== bIdx), 'AI 隔离区回合结束');
+ok(jailed.activeMove === null,
+  `隔离区回合边界清空 activeMove（实际 ${jailed.activeMove && jailed.activeMove.id}）`);
+G.gameOver = true;
+await tick();
+
+// ---------------- 7. coop 模式状态清理 ----------------
+console.log('=== coop 模式 ===');
+getEl('mode').value = 'coop';
+getEl('slot0').value = 'human';
+getEl('slot1').value = 'ai';
+getEl('slot2').value = 'off';
+getEl('slot3').value = 'off';
+getEl('startCaps').value = '1500';
+getEl('target').value = '0';
+data.TILES.forEach(t => { if ('owner' in t) { t.owner = null; t.level = 0; t.mortgaged = false; } });
+game.startGame();
+const chGo = getEl('chGo');
+ok(!!chGo, '章节叙事「继续」按钮存在');
+chGo && chGo.onclick && chGo.onclick();     // → takeTurn() → 人类掷骰条
+await tick();
+const coopIdx = G.current;
+const coopHuman = G.players[coopIdx];
+coopHuman.activeMove = { id: 'holdfast', steps: null };
+coopHuman.cards.push('holdfast');
+const coopRoll = getEl('rollBtn');
+coopRoll && coopRoll.onclick && coopRoll.onclick();
+const actionsHtml = () => String(getEl('actions').innerHTML || '');
+ok(await until(() => actionsHtml().includes('endBtn'), 15000), '固守后操作条出现「结束回合」按钮');
+const coopEnd = getEl('endBtn');
+coopEnd && coopEnd.onclick && coopEnd.onclick();
+ok(await until(() => G.current !== coopIdx), 'coop 回合推进到 AI');
+ok(coopHuman.activeMove === null, 'coop 回合边界清空 activeMove');
+ok(coopHuman.holdfast === 1, `coop 下固守加成同样跨回合存活（实际 ${coopHuman.holdfast}）`);
+G.gameOver = true;
+await tick();
+
+// ---------------- 8. 读档往返 ----------------
+console.log('=== 读档往返 ===');
+startVersus(2);
+const sP = G.players[G.current];
+sP.activeMove = { id: 'scout', steps: null };
+sP.cards.push('scout');
+const cardsBefore = sP.cards.length;
+const saveMod = await load('view-save.js');
+saveMod.saveGame();
+saveMod.loadGame();
+const loadedP = G.players.find(p => p.id === sP.id);
+ok(loadedP.activeMove == null, `读档后 activeMove 为空（实际 ${loadedP.activeMove && loadedP.activeMove.id}）`);
+ok((loadedP.holdfast || 0) === 0, `读档后 holdfast 为 0（实际 ${loadedP.holdfast}）`);
+ok(loadedP.cards.length === cardsBefore,
+  `读档后手牌张数不变（${loadedP.cards.length} vs ${cardsBefore}）`);
+G.gameOver = true;
+await tick();
+
 // ---------------- 结果 ----------------
+ok(errors.length === 0, `全程没有未捕获异常（实际 ${errors.length} 条）`);
+if (errors.length) console.error(errors.join('\n'));
 console.log(`\n${fail === 0 ? '✅' : '❌'} MOVE-CARD TURN TEST ${fail === 0 ? 'PASSED' : 'FAILED'} — pass=${pass} fail=${fail}`);
 process.exitCode = fail === 0 ? 0 : 1;
 process.exit(process.exitCode);

@@ -209,7 +209,7 @@
 
 **验收状态**：自动化全绿（2026-12-19 实跑：`card-move-test.mjs` 65 项 + `move-card-turn-test.mjs` 15 项 + smoke）；用户实机试玩无大问题（2026-11-28）；§3.6 体验清单未逐条作答——尤其「无脑最优解」（是否每次都选同一张卡）未观察，这是判断是否需要 P2 的关键证据，挂起待补。
 
-**代码审查（2026-11-28，open-code-review / MiniMax-M3，8 文件 26 条）**：逐条人工验证后修 18 项，其中 **critical 1**（`handleAfterRoll` 的 `const steps` 配四处 `+=`，任一突变触发即 TypeError 打断回合链——测试盲区：smoke 与 balance-probe 均不开突变、AI 不用急行军）、**high 3**（`applyHoldfast` 全项目零调用点，固守租金从未生效；`canLaunchNuke` 挡在固守收尾前，固守+集齐密钥的玩家回合链断死；非 choice 卡激活后弹窗不关盖住掷骰条）。拒绝 1 条误报（基础卡 `===1` 断言会因随机遗产卡抽到行进卡而假失败，保持 `<1`）。**已知缺口**：突变路径（luckyDice/speedDie/brokeRush/marchBonus）修后无自动化回归，靠人工开突变局验证。
+**代码审查（2026-11-28，open-code-review / MiniMax-M3，8 文件 26 条）**：逐条人工验证后修 18 项，其中 **critical 1**（`handleAfterRoll` 的 `const steps` 配四处 `+=`，任一突变触发即 TypeError 打断回合链——测试盲区：smoke 与 balance-probe 均不开突变、AI 不用急行军）、**high 3**（`applyHoldfast` 全项目零调用点，固守租金从未生效；`canLaunchNuke` 挡在固守收尾前，固守+集齐密钥的玩家回合链断死；非 choice 卡激活后弹窗不关盖住掷骰条）。拒绝 1 条误报（基础卡 `===1` 断言会因随机遗产卡抽到行进卡而假失败，保持 `<1`）。**已知缺口**：突变路径（luckyDice/speedDie/brokeRush/marchBonus）此前无自动化回归；2026-12-19 起由 `scripts/move-card-turn-test.mjs` 覆盖（突变 × 行进卡、隔离区、coop、读档往返四类）。
 
 **复核与修复（2026-12-19，提交 b0d6d49 起）**：独立复核发现**固守租金加成在真实回合链里从未生效**——`applyHoldfast` 在自己回合写入 `p.holdfast`，而 `endTurn` 在每个回合边界清空全体玩家；租金唯一入口 `payRent` 只在**别人**踩中时读取它，窗口内没有任何对手会落地。实测证据：3 局全 AI，固守激活 24 次、缴租 122 次、固守加成 0 次。已改为「自己回合结束 → 自己下一个回合开始」的窗口（`takeTurn` 开头清当前玩家），并新增 `scripts/move-card-turn-test.mjs` 走真实回合链回归。**上面「已知数值越界 276 盖」在修复前不可达，修复后需按本节口径重新实测。** 同轮另修：急行军与行进卡双向互斥（此前只挡遥控骰）、固守回合 `marchBonus` 残留到下一回合、行进卡回合清零双数计数（可洗掉三双数）、道具弹窗里的行进卡死按钮、AI 固守门槛对齐 §3.4 规则 4、volatile 显示与存档 `lastRoll` 上限 12 → 15。
 
