@@ -293,6 +293,13 @@ uc0 && uc0.onclick && uc0.onclick();
 ok(human.activeMove && human.activeMove.id === 'scout',
   `道具弹窗点击后激活 scout（实际 ${human.activeMove && human.activeMove.id}）`);
 
+// 不可用时按钮必须真的渲染成 disabled：onclick 直调会绕过 disabled 属性，
+// 只有读渲染出的 HTML 才能钉住这条。
+view.showHand(human);   // 此时 activeMove 已存在 → 行进卡全部不可用
+const modalHtml = String(getEl('modalBox').innerHTML || '');
+ok(/id="uc0"[^>]*disabled/.test(modalHtml),
+  `不可用的行进卡按钮渲染为 disabled（实际 ${(modalHtml.match(/<button id="uc0"[^>]*>/) || ['未找到'])[0]}）`);
+
 // ---------------- 结果 ----------------
 console.log(`\n${fail === 0 ? '✅' : '❌'} CARD-MOVE TEST ${fail === 0 ? 'PASSED' : 'FAILED'} — pass=${pass} fail=${fail}`);
 process.exitCode = fail === 0 ? 0 : 1;
