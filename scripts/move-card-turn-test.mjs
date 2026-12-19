@@ -258,7 +258,8 @@ getEl('target').value = '0';
 data.TILES.forEach(t => { if ('owner' in t) { t.owner = null; t.level = 0; t.mortgaged = false; } });
 game.startGame();
 const chGo = getEl('chGo');
-ok(!!chGo, '章节叙事「继续」按钮存在');
+// DOM 桩按 id 自动造元素，getEl 恒返回对象——断言必须看按钮是否真的被接线
+ok(typeof chGo.onclick === 'function', '章节叙事「继续」按钮已接线');
 chGo && chGo.onclick && chGo.onclick();     // → takeTurn() → 人类掷骰条
 await tick();
 const coopIdx = G.current;

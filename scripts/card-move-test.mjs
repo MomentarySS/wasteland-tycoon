@@ -287,7 +287,8 @@ ok(human.cards.length === before, '激活阶段不消耗卡牌（消费发生在
 human.activeMove = null;
 view.showHand(human);
 const uc0 = getEl('uc0');
-ok(!!uc0, '道具弹窗列出手牌');
+// DOM 桩按 id 自动造元素，getEl 恒返回对象——断言必须看按钮是否真的被接线
+ok(typeof uc0.onclick === 'function', '道具弹窗的「使用」按钮已接线');
 uc0 && uc0.onclick && uc0.onclick();
 ok(human.activeMove && human.activeMove.id === 'scout',
   `道具弹窗点击后激活 scout（实际 ${human.activeMove && human.activeMove.id}）`);
