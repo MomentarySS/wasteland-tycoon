@@ -167,11 +167,15 @@ async function aiRoll(p) {
 async function handleAfterRoll(p, a, b, isAI, turnAt, plan) {
   // 僵尸链防护：回合已推进或对局已结束 → 立即中止，不改变任何游戏状态
   if (!aliveInGame(p) || !isCurrentTurn(turnAt)) return;
-  // 双数只在默认 2d6 下成立：行进卡改写了移动规则，继续沿用「两骰相等」会让
-  // 0 步行进之类的路径被误判成双数。隔离区流程不传 plan，行为与改动前一致。
+  // 行进卡回合既不计入双数、也不清零已有计数（D1，2026-12-19 定）：
+  // 清零会让一张普通卡变成「洗掉三双数进隔离区」的免罪符；
+  // 计入则会因 scout 第二骰固定 4、固守 0+0 而产生假双数。
+  // 隔离区流程不传 plan，行为与改动前一致。
   const isDefault = !plan;
   const isHold = !!(plan && plan.def.kind === 'hold');
-  if (isDefault && a === b) p.doubles = (p.doubles || 0) + 1; else p.doubles = 0;
+  if (isDefault) {
+    if (a === b) p.doubles = (p.doubles || 0) + 1; else p.doubles = 0;
+  }
   if (p.doubles >= 3) {
     const jailed = enterJail(p);
     log(jailed ? `${p.name} 连续三次双数，被关进隔离区！` : `${p.name} 连续三次双数，但「无法无天」生效，未被关押`);

@@ -158,6 +158,20 @@ ok(normal.marchBonus === 0, `普通回合结束后 marchBonus 已清零（实际
 G.gameOver = true;
 await tick();
 
+// ---------------- 4. 行进卡回合不清零双数计数 ----------------
+// 用固守而不是 scout：固守不移动、不落格，避免落地踩到隔离区格把 doubles 重置成假失败。
+console.log('=== 行进卡回合的双数计数 ===');
+startVersus(4);
+const dIdx = G.current;
+const doubler = G.players[dIdx];
+doubler.doubles = 2;
+doubler.activeMove = { id: 'holdfast', steps: null };
+doubler.cards.push('holdfast');
+ok(await until(() => G.current !== dIdx), '行进卡回合结束');
+ok(doubler.doubles === 2, `行进卡回合不清零已有双数计数（实际 ${doubler.doubles}）`);
+G.gameOver = true;
+await tick();
+
 // ---------------- 结果 ----------------
 console.log(`\n${fail === 0 ? '✅' : '❌'} MOVE-CARD TURN TEST ${fail === 0 ? 'PASSED' : 'FAILED'} — pass=${pass} fail=${fail}`);
 process.exitCode = fail === 0 ? 0 : 1;
