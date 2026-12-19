@@ -298,6 +298,33 @@ ok(loadedP.cards.length === cardsBefore,
 G.gameOver = true;
 await tick();
 
+// ---------------- 9. 急行军残留的两条漏网路径 ----------------
+console.log('=== 急行军残留：早退与隔离区路径 ===');
+// 三双数会在 handleAfterRoll 里早退（enterJail → endTurn → return），
+// 清零若排在早退之后就漏了；forcedRoll=2 会掷出 1+1。
+startVersus(2);
+const eIdx = G.current;
+const early = G.players[eIdx];
+early.doubles = 2;
+early.marchBonus = 2;
+G.forcedRoll = 2;
+ok(await until(() => G.current !== eIdx), '第三次双数后回合结束');
+ok(early.marchBonus === 0, `三双数早退路径也要清 marchBonus（实际 ${early.marchBonus}）`);
+G.gameOver = true;
+await tick();
+
+// 隔离区掷骰（jailRoll）根本不经过 handleAfterRoll，残留只能由回合入口清
+startVersus(2);
+const kIdx = (G.current + 1) % 2;
+const jailedMarcher = G.players[kIdx];
+jailedMarcher.inJail = true; jailedMarcher.jailTurns = 0;
+jailedMarcher.marchBonus = 2;
+ok(await until(() => G.current === kIdx), '轮到被关押的 AI');
+ok(jailedMarcher.marchBonus === 0,
+  `回合开始时清掉上一回合残留的 marchBonus（实际 ${jailedMarcher.marchBonus}）`);
+G.gameOver = true;
+await tick();
+
 // ---------------- 结果 ----------------
 ok(errors.length === 0, `全程没有未捕获异常（实际 ${errors.length} 条）`);
 if (errors.length) console.error(errors.join('\n'));

@@ -167,6 +167,10 @@ async function aiRoll(p) {
 async function handleAfterRoll(p, a, b, isAI, turnAt, plan) {
   // 僵尸链防护：回合已推进或对局已结束 → 立即中止，不改变任何游戏状态
   if (!aliveInGame(p) || !isCurrentTurn(turnAt)) return;
+  // 急行军加成必须在回合链最入口取走并清零：固守回合整段跳过下面的步数修正，
+  // 三双数会在这里早退（enterJail → endTurn → return）——清零排在后面就漏了。
+  const march = p.marchBonus || 0;
+  p.marchBonus = 0;
   // 行进卡回合既不计入双数、也不清零已有计数（D1，2026-12-19 定）：
   // 清零会让一张普通卡变成「洗掉三双数进隔离区」的免罪符；
   // 计入则会因 scout 第二骰固定 4、固守 0+0 而产生假双数。
@@ -188,10 +192,6 @@ async function handleAfterRoll(p, a, b, isAI, turnAt, plan) {
   // 必须是 let：下方突变修正（幸运开局/超频骰/绝境狂奔/急行军）都会 steps +=，
   // 用 const 会在任一修正触发时抛 TypeError 打断回合链（审查 2026-11-28 发现）
   let steps = plan ? plan.steps : a + b;
-  // 急行军加成必须在回合链入口就取走并清零：固守回合整段跳过下面的步数修正，
-  // 留在块内清零会让 +2 残留到下一回合（还会随存档持久化）。
-  const march = p.marchBonus || 0;
-  p.marchBonus = 0;
   // 固守：不移动、不触发落格结算。当前格在上一次落地时已结算过，再结算一次会重复收租/升级
   if (!isHold) {
     // 「幸运开局」突变：本局首次掷骰额外前进
@@ -268,6 +268,8 @@ export async function takeTurn() {
   // P1 固守：加成窗口是「自己回合结束 → 自己下一个回合开始」，在这里清零而不是 endTurn——
   // 在 endTurn 清的话，别人踩中自己地产时 holdfast 早已归零，加成永远读不到。
   p.holdfast = 0;
+  // 急行军同理：隔离区掷骰（jailRoll）不经过 handleAfterRoll，残留只能由回合入口清。
+  p.marchBonus = 0;
   p.extraRoll = false;
   if (p.bankrupt) { nextPlayer(); return; }
   // 每回合突变效果：和平主义补贴 / 道德困境流失
