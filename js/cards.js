@@ -31,7 +31,7 @@ export const CARDS = [
   // docs/card-action-layer-design.md §3.1。
   { id: 'scout', name: '稳步侦察', icon: '🔭', rarity: 'common', price: 90, desc: '本回合移动改为 1d6 + 4（5–10 步），并亮出前方 7 格' },
   { id: 'advance', name: '猛冲', icon: '💨', rarity: 'common', price: 80, desc: '本回合移动改为 2d6 + 3（5–15 步）' },
-  { id: 'holdfast', name: '固守', icon: '⛺', rarity: 'rare', price: 140, desc: '本回合不移动；自己的地产被踩时租金 +50%（地标与流动地产除外）' },
+  { id: 'holdfast', name: '固守', icon: '⛺', rarity: 'rare', price: 140, desc: '本回合不移动；到自己下回合开始前，地产被踩租 +50%（地标与流动地产除外）' },
   { id: 'raid', name: '突袭抢占', icon: '🎯', rarity: 'rare', price: 160, desc: '自选本回合移动 3–9 步' },
   { id: 'precision', name: '精确跃进', icon: '📍', rarity: 'epic', price: 220, desc: '自选本回合移动 2–12 步；跨过据点时不领补给' },
 ];
@@ -250,7 +250,7 @@ export function consumeMoveCard(p, rng) {
   return { id: m.id, a, b, steps: a + b + (def.bonus || 0), info: def.info, skipSalary: !!def.skipSalary, def };
 }
 
-/** 固守：本回合自己地产被踩时租金 ×rentMult。一次性，回合结束清零（见 game.js endTurn）。 */
+/** 固守：到自己下回合开始前，自己地产被踩时租金 ×rentMult（地标与流动地产除外，见 rules.js payRent）。 */
 export function applyHoldfast(p) {
   const def = MOVE_DEFS.holdfast;
   p.holdfast = (p.holdfast || 0) + 1;

@@ -231,7 +231,7 @@ async function handleAfterRoll(p, a, b, isAI, turnAt, plan) {
   }
   // 固守收尾必须在核弹判定之前：holdfast 跳过了 resolveTile（没有落格面板），
   // 若让 canLaunchNuke 的裸 return 先执行，集齐密钥的固守玩家会卡在无按钮状态（审查 2026-11-28）。
-  // 固守效果在此接线：applyHoldfast 写入 p.holdfast，payRent 按 it 加成，endTurn 统一清零。
+  // 固守效果在此接线：applyHoldfast 写入 p.holdfast，payRent 按它加成，takeTurn 开头清零。
   // 人类收尾用 afterHumanAction——它的操作条自带核弹按钮，玩家自行决定是否发射。
   if (isHold) {
     applyHoldfast(p);
@@ -436,7 +436,7 @@ export function startGame() {
       moral: isAI ? 0 : (G.START_MORAL || 0), rollsTaken: 0, luckyUsed: false,
       avatar: av, flags: [], missionDone: [],
       cards: [], shield: 0, marchBonus: 0,
-      // P1 行进卡状态：activeMove = 已激活待消费的行进卡；holdfast = 本回合固守层数
+      // P1 行进卡状态：activeMove = 已激活待消费的行进卡；holdfast = 固守层数（窗口跨到自己的下回合开始）
       activeMove: null, holdfast: 0,
       factionRep: rep
     });
