@@ -191,6 +191,15 @@ ok(human.activeMove && human.activeMove.id === 'scout', '点击 mv0 激活的是
 ok(human.activeMove && human.activeMove.steps === null, 'dist 类激活时 steps 为 null（步数掷骰时才定）');
 ok(human.cards.length === before, '激活阶段不消耗卡牌（消费发生在掷骰时）');
 
+// 道具弹窗里的行进卡必须与「行进方式」入口同效（否则是点了没反应的死按钮）
+human.activeMove = null;
+view.showHand(human);
+const uc0 = getEl('uc0');
+ok(!!uc0, '道具弹窗列出手牌');
+uc0 && uc0.onclick && uc0.onclick();
+ok(human.activeMove && human.activeMove.id === 'scout',
+  `道具弹窗点击后激活 scout（实际 ${human.activeMove && human.activeMove.id}）`);
+
 // ---------------- 结果 ----------------
 console.log(`\n${fail === 0 ? '✅' : '❌'} CARD-MOVE TEST ${fail === 0 ? 'PASSED' : 'FAILED'} — pass=${pass} fail=${fail}`);
 process.exitCode = fail === 0 ? 0 : 1;

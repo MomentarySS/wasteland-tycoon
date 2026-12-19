@@ -203,7 +203,9 @@ export function showHand(p) {
   document.getElementById('hdClose').onclick = () => closeModal();
   cards.forEach((id, i) => {
     const el = document.getElementById('uc' + i);
-    if (el) el.onclick = () => useHandCard(p, id);
+    if (!el) return;
+    // 行进卡走「行进方式」同一条激活路径：useHandCard 没有它们的分支，点了只会空转
+    el.onclick = () => (isMoveCard(id) ? pickMoveSteps(p, id) : useHandCard(p, id));
   });
 }
 
