@@ -184,6 +184,10 @@ async function handleAfterRoll(p, a, b, isAI, turnAt, plan) {
   // 必须是 let：下方突变修正（幸运开局/超频骰/绝境狂奔/急行军）都会 steps +=，
   // 用 const 会在任一修正触发时抛 TypeError 打断回合链（审查 2026-11-28 发现）
   let steps = plan ? plan.steps : a + b;
+  // 急行军加成必须在回合链入口就取走并清零：固守回合整段跳过下面的步数修正，
+  // 留在块内清零会让 +2 残留到下一回合（还会随存档持久化）。
+  const march = p.marchBonus || 0;
+  p.marchBonus = 0;
   // 固守：不移动、不触发落格结算。当前格在上一次落地时已结算过，再结算一次会重复收租/升级
   if (!isHold) {
     // 「幸运开局」突变：本局首次掷骰额外前进
@@ -204,11 +208,10 @@ async function handleAfterRoll(p, a, b, isAI, turnAt, plan) {
       steps += 3;
       log(`🏃 绝境狂奔：${p.name} 现金告急，掷骰 +3 步`);
     }
-    // 道具卡「急行军」：本回合掷骰额外步数
-    if (p.marchBonus) {
-      steps += p.marchBonus;
-      log(`🏃 急行军：额外 +${p.marchBonus} 步`);
-      p.marchBonus = 0;
+    // 道具卡「急行军」：本回合掷骰额外步数（加成已在入口取走并清零）
+    if (march) {
+      steps += march;
+      log(`🏃 急行军：额外 +${march} 步`);
     }
     // 稳步侦察：亮出前方若干格。信息就是这张卡的收益本体
     if (plan && plan.info) {

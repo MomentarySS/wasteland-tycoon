@@ -116,6 +116,16 @@ ok(cards.canUseCard(pl, 'remote_dice', true) === false, '已激活行进卡后�
 state.G.awaitingRoll = true;
 ok(!cards.canUseCard({ cards: ['holdfast'], pos: 0, activeMove: null }, 'holdfast'),
   '没有任何地产时「固守」禁用');
+// 急行军与行进卡双向互斥：只挡单向等于没挡
+state.G.awaitingRoll = true;
+pl.activeMove = { id: 'scout', steps: null };
+ok(!cards.canUseCard(pl, 'march'), '已激活行进卡后急行军不可用');
+pl.activeMove = null;
+pl.marchBonus = 2;
+ok(!cards.canUseCard(pl, 'scout'), '本回合已用急行军时不能再激活行进卡');
+ok(!cards.canUseCard(pl, 'precision'), '本回合已用急行军时精确跃进也不可用');
+pl.marchBonus = 0;
+ok(cards.canUseCard(pl, 'scout'), '急行军加成清零后行进卡恢复可用');
 
 // ---------------- 5. 固守的租金效果 ----------------
 // 注意：本段只验证「倍率取数」——手工置 B.holdfast = 1 再调 payRent，绕开了回合链。

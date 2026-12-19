@@ -96,21 +96,22 @@ export function canUseCard(p, id, forAI) {
   const atRollPhase = !!forAI || !!G.awaitingRoll;
   const t = TILES[p.pos];
   switch (id) {
-    // 保持原语义：march / remote_dice 只认人类回合的 G.awaitingRoll，
-    // AI 从不主动用这两张（既有行为，不在 P1 范围内改变）
+    // march / remote_dice 只认人类回合的 G.awaitingRoll，AI 从不主动用这两张（既有行为）
+    // 急行军与行进卡双向互斥：两者都会改写本次移动，叠加会算出两套步数
     case 'march':
-      return !!G.awaitingRoll;
+      return !!G.awaitingRoll && !p.activeMove;
     // 遥控骰与行进卡互斥：两者都会改写本次移动，同时用会算出两套步数
     case 'remote_dice':
       return !!G.awaitingRoll && !p.activeMove;
     // 行进卡：同样是掷骰前使用，但一回合只能激活一张（隔离区流程不会进入此分支）
+    // 本回合已用急行军（marchBonus > 0）时同样不可用——与 march 分支互为镜像
     case 'scout':
     case 'advance':
     case 'raid':
     case 'precision':
-      return atRollPhase && !p.activeMove && G.forcedRoll == null;
+      return atRollPhase && !p.activeMove && G.forcedRoll == null && !(p.marchBonus > 0);
     case 'holdfast': {
-      if (!atRollPhase || p.activeMove || G.forcedRoll != null) return false;
+      if (!atRollPhase || p.activeMove || G.forcedRoll != null || p.marchBonus > 0) return false;
       // 没有任何地产时「固守」没有作用对象，直接禁用而不是让玩家空耗一张卡
       return TILES.some(x => (x.type === 'prop' || x.type === 'rail' || x.type === 'util') && x.owner === p.id);
     }

@@ -55,7 +55,7 @@ async function until(pred, ms = 20000) {
 /** 扫战报节点，统计「固守」相关的两类日志（WeakSet 去重，跨 tick 不重复计数） */
 function makeScanner() {
   const seen = new WeakSet();
-  const hits = { activated: 0, rentApplied: 0 };
+  const hits = { activated: 0, rentApplied: 0, march: 0 };
   return {
     hits,
     scan() {
@@ -65,9 +65,11 @@ function makeScanner() {
         if (!c || seen.has(c)) continue;
         seen.add(c);
         const t = (c.dataset && c.dataset.text) || '';
-        if (!t.includes('\u56fa\u5b88')) continue;               // 固守
-        if (t.includes('\u672c\u6b21\u79df\u91d1')) hits.rentApplied++;   // 本次租金
-        else if (t.includes('\u6fc0\u6d3b')) hits.activated++;           // 激活
+        if (t.includes('\u56fa\u5b88')) {                        // 固守
+          if (t.includes('\u672c\u6b21\u79df\u91d1')) hits.rentApplied++;   // 本次租金
+          else if (t.includes('\u6fc0\u6d3b')) hits.activated++;           // 激活
+        }
+        if (t.includes('\u6025\u884c\u519b') && t.includes('\u989d\u5916')) hits.march++;   // 急行军 + 额外
       }
     },
   };
@@ -126,6 +128,33 @@ ok(await until(() => G.current !== payerIdx), '付款方回合结束');
 scanner.scan();
 ok(scanner.hits.rentApplied >= 1,
   `付款方踩中地主地产时固守加成生效（战报命中 ${scanner.hits.rentApplied} 次）`);
+G.gameOver = true;
+await tick();
+
+// ---------------- 3. 急行军加成不跨回合残留 ----------------
+console.log('=== 急行军 + 固守：加成不残留 ===');
+startVersus(2);
+const mIdx = G.current;
+const marcher = G.players[mIdx];
+marcher.marchBonus = 2;
+marcher.activeMove = { id: 'holdfast', steps: null };
+marcher.cards.push('holdfast');
+ok(await until(() => G.current !== mIdx), '固守回合结束，回合推进');
+ok(marcher.marchBonus === 0, `固守回合结束后 marchBonus 清零（实际 ${marcher.marchBonus}）`);
+G.gameOver = true;
+await tick();
+
+// 反向保护：普通掷骰回合的急行军加成仍然生效（这次改动动了那一行）
+console.log('=== 急行军 + 普通掷骰：加成仍生效 ===');
+const marchScanner = makeScanner();
+startVersus(2);
+const nIdx = G.current;
+const normal = G.players[nIdx];
+normal.marchBonus = 2;
+ok(await until(() => G.current !== nIdx), '普通掷骰回合结束');
+marchScanner.scan();
+ok(marchScanner.hits.march >= 1, `急行军加成在普通回合仍然生效（战报命中 ${marchScanner.hits.march} 次）`);
+ok(normal.marchBonus === 0, `普通回合结束后 marchBonus 已清零（实际 ${normal.marchBonus}）`);
 G.gameOver = true;
 await tick();
 
