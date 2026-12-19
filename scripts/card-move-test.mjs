@@ -207,6 +207,31 @@ ok(rulesCore.rentDisplay(volTile) === expectDisplay,
 const savedRoll = viewSave.normalizeSave({ lastRoll: 15 }).lastRoll;
 ok(savedRoll === 15, `存档 lastRoll 钳位放宽到 15（实际 ${savedRoll}）`);
 
+// ---------------- 5d. AI 猛冲门槛（净值末位） ----------------
+console.log('=== AI 猛冲门槛 ===');
+state.resetSession();
+state.G.forcedRoll = null;
+resetTileOwners();
+const a1 = mkAI(0), a2 = mkAI(1), a3 = mkAI(2);
+a1.caps = 1000; a2.caps = 500; a3.caps = 2000;   // 净值：a2 末位，a1 居中
+state.G.players = [a1, a2, a3];
+a1.cards = ['advance']; a1.activeMove = null;
+rules.aiPickMoveCard(a1);
+ok(a1.activeMove === null, `净值排中间时不用猛冲（实际 ${a1.activeMove && a1.activeMove.id}）`);
+a2.cards = ['advance']; a2.activeMove = null;
+rules.aiPickMoveCard(a2);
+ok(a2.activeMove && a2.activeMove.id === 'advance',
+  `净值末位时用猛冲（实际 ${a2.activeMove && a2.activeMove.id}）`);
+
+// 并列不算末位：开局双方净值相等时，谁都不该白烧一张猛冲
+resetTileOwners();
+const t1 = mkAI(0), t2 = mkAI(1);
+t1.caps = 1000; t2.caps = 1000;
+state.G.players = [t1, t2];
+t1.cards = ['advance']; t1.activeMove = null;
+rules.aiPickMoveCard(t1);
+ok(t1.activeMove === null, `净值并列时不用猛冲（实际 ${t1.activeMove && t1.activeMove.id}）`);
+
 // ---------------- 6. UI 接线（DOM 桩，只验证「点得到、激活成功」） ----------------
 // 掷骰之后的整条回合链已由 smoke.test.mjs 覆盖，这里不重复推进，避免与它互相干扰。
 console.log('=== UI 接线 ===');

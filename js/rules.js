@@ -403,9 +403,10 @@ export function aiPickMoveCard(p) {
   if (!pick && ids.includes('holdfast') && holdsGroupMajority) pick = { id: 'holdfast' };
   if (!pick && ids.includes('scout') && p.caps < 300) pick = { id: 'scout' };
   if (!pick && ids.includes('advance')) {
+    // 设计稿 §3.4 规则 2：落后（净值末位）才猛冲。「低于最佳对手」会让中间位也乱用；
+    // 「并列算末位」会让开局净值相等时双方都白烧一张 —— 取严格低于所有对手（2026-12-19 定）
     const others = G.players.filter(x => x !== p && !x.bankrupt);
-    const best = others.reduce((m, x) => Math.max(m, netWorth(x)), 0);
-    if (netWorth(p) < best) pick = { id: 'advance' };
+    if (others.length && netWorth(p) < Math.min(...others.map(netWorth))) pick = { id: 'advance' };
   }
   if (!pick) return;
   if (!canUseCard(p, pick.id, true)) return;

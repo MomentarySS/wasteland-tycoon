@@ -288,7 +288,10 @@ const saveMod = await load('view-save.js');
 saveMod.saveGame();
 saveMod.loadGame();
 const loadedP = G.players.find(p => p.id === sP.id);
-ok(loadedP.activeMove == null, `读档后 activeMove 为空（实际 ${loadedP.activeMove && loadedP.activeMove.id}）`);
+// 读档后回合链会立刻恢复，AI 可能自行激活另一张卡（advance 等）；
+// 这里断言的是「预设的激活态没有被存档带回来」，不是「activeMove 一定为空」。
+const restoredMove = loadedP.activeMove && loadedP.activeMove.id;
+ok(restoredMove !== 'scout', `读档不恢复预设的激活态（实际 ${restoredMove}）`);
 ok((loadedP.holdfast || 0) === 0, `读档后 holdfast 为 0（实际 ${loadedP.holdfast}）`);
 ok(loadedP.cards.length === cardsBefore,
   `读档后手牌张数不变（${loadedP.cards.length} vs ${cardsBefore}）`);
