@@ -115,7 +115,7 @@ export function normalizeSave(d) {
   out.gameOver = !!src.gameOver;
   out.endKind = SAVE_END_KINDS.has(src.endKind) ? src.endKind : null;
   out.awaitingRoll = !!src.awaitingRoll;
-  out.lastRoll = int(src.lastRoll, 0, 0, 12);
+  out.lastRoll = int(src.lastRoll, 0, 0, 15);   // advance（2d6+3）可掷出 13–15
   out.activeMutatorIds = idList(src.activeMutatorIds, 50);
   out.pendingTilePos = src.pendingTilePos == null ? null : int(src.pendingTilePos, -1, 0, TILES_COUNT - 1);
   if (out.pendingTilePos != null && out.pendingTilePos < 0) out.pendingTilePos = null;

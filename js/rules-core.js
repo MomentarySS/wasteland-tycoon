@@ -35,7 +35,8 @@ export function rentDisplay(t) {
   if (t.type === 'util') return (utilMult(t) === 10 ? '×10' : '×4');
   const mono = isMonopoly(t) ? '★' : '';
   // volatile 随骰点浮动，显示为区间而不是单值，避免给出并不存在的确定数字
-  if (subTypeDef(t)?.dice) return `${propBaseRent(t, 1)}–${propBaseRent(t, 12)}${mono}`;
+  // 上限 15 = advance（2d6+3）能掷出的最大 lastRoll；突变加成只加 steps 不改 lastRoll
+  if (subTypeDef(t)?.dice) return `${propBaseRent(t, 1)}–${propBaseRent(t, 15)}${mono}`;
   return String(propBaseRent(t)) + mono;
 }
 

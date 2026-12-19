@@ -193,6 +193,20 @@ rules.aiPickMoveCard(aiP);
 ok(aiP.activeMove && aiP.activeMove.id === 'holdfast',
   `持有同组 ${need}/${grpTiles.length} 时用固守（实际 ${aiP.activeMove && aiP.activeMove.id}）`);
 
+// ---------------- 5c. 租金显示上限 / 存档 lastRoll 钳位 ----------------
+console.log('=== volatile 显示上限 / 存档 lastRoll 钳位 ===');
+const rulesCore = await load('rules-core.js');
+const viewSave = await load('view-save.js');
+const volTile = data.TILES.find(x => x.type === 'prop');
+resetTileOwners();
+volTile.owner = 0; volTile.level = 0; volTile.mortgaged = false; volTile.subType = 'volatile';
+ok(subtypes.subTypeDef(volTile).dice === true, '测试地块是 volatile（随骰点浮动）');
+const expectDisplay = `${subtypes.propBaseRent(volTile, 1)}–${subtypes.propBaseRent(volTile, 15)}`;
+ok(rulesCore.rentDisplay(volTile) === expectDisplay,
+  `volatile 租金显示上限按 15 步（实际 ${rulesCore.rentDisplay(volTile)}，期望 ${expectDisplay}）`);
+const savedRoll = viewSave.normalizeSave({ lastRoll: 15 }).lastRoll;
+ok(savedRoll === 15, `存档 lastRoll 钳位放宽到 15（实际 ${savedRoll}）`);
+
 // ---------------- 6. UI 接线（DOM 桩，只验证「点得到、激活成功」） ----------------
 // 掷骰之后的整条回合链已由 smoke.test.mjs 覆盖，这里不重复推进，避免与它互相干扰。
 console.log('=== UI 接线 ===');
