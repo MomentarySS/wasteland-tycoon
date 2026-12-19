@@ -799,7 +799,10 @@ const legacyHuman = state.G.players.find(p => !p.isAI);
 const legacyAI = state.G.players.find(p => p.isAI);
 if (!legacyHuman || !legacyAI) throw new Error('遗产局应有人类与 AI');
 if (legacyHuman.getOut !== 1) throw new Error('人类应获得 1 张起始出狱卡，实际 ' + legacyHuman.getOut);
-if (legacyHuman.moral !== 2) throw new Error('人类起始道德应为 2，实际 ' + legacyHuman.moral);
+// 遗产局会随机抽 3 个突变因子；命中「道德困境」(moral_drain) 时开局回合先扣 1 点道德，
+// 写死 2 会有约 9% 的运行假失败（2026-12-19 实测 3 抽命中率 9.3%）。按实际生效的 moralDrain 折算。
+const expectMoral = 2 - (state.G.moralDrain || 0);
+if (legacyHuman.moral !== expectMoral) throw new Error(`人类起始道德应为 ${expectMoral}，实际 ` + legacyHuman.moral);
 // 契约验证（确定性，不依赖随机结果）：
 // 每人固定发 scout/advance 各 1 张；遗产「起始手牌」只给人类且本例为 1 张。
 // 注意遗产随机卡本身也可能抽到行进卡，所以按「至少有各一张基础卡」+「总张数」验证，
