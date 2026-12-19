@@ -160,6 +160,39 @@ rules.payRent(A, t);
 ok(1000 - A.caps === base, '非地主的固守不影响租金');
 A.holdfast = 0;
 
+// ---------------- 5b. AI 行进卡决策 ----------------
+console.log('=== AI 行进卡决策 ===');
+const resetTileOwners = () => data.TILES.forEach(x => {
+  if ('owner' in x) { x.owner = null; x.level = 0; x.mortgaged = false; }
+});
+const mkAI = id => ({ id, name: 'AI' + id, short: 'a' + id, caps: 1000, shield: 0, moral: 0,
+  bankrupt: false, isAI: true, cards: [], activeMove: null, pos: 0 });
+state.resetSession();
+state.G.forcedRoll = null;
+const aiP = mkAI(0);
+const aiFoe = mkAI(1);
+state.G.players = [aiP, aiFoe];
+
+const grp = data.TILES.find(x => x.type === 'prop').group;
+const grpTiles = data.TILES.filter(x => x.type === 'prop' && x.group === grp);
+const need = Math.ceil(grpTiles.length * 2 / 3);
+
+// 用例 A：只持有同组 1 块（不足 2/3）→ 不用固守（当前实现「≥1 处地产」会误用）
+resetTileOwners();
+grpTiles.forEach((x, i) => { delete x.subType; x.owner = i === 0 ? aiP.id : aiFoe.id; });
+aiP.cards = ['holdfast']; aiP.activeMove = null;
+rules.aiPickMoveCard(aiP);
+ok(aiP.activeMove === null,
+  `只持有同组 1/${grpTiles.length} 时不用固守（实际 ${aiP.activeMove && aiP.activeMove.id}）`);
+
+// 用例 B：持有同组 2/3 以上 → 用固守
+resetTileOwners();
+grpTiles.forEach((x, i) => { delete x.subType; x.owner = i < need ? aiP.id : aiFoe.id; });
+aiP.cards = ['holdfast']; aiP.activeMove = null;
+rules.aiPickMoveCard(aiP);
+ok(aiP.activeMove && aiP.activeMove.id === 'holdfast',
+  `持有同组 ${need}/${grpTiles.length} 时用固守（实际 ${aiP.activeMove && aiP.activeMove.id}）`);
+
 // ---------------- 6. UI 接线（DOM 桩，只验证「点得到、激活成功」） ----------------
 // 掷骰之后的整条回合链已由 smoke.test.mjs 覆盖，这里不重复推进，避免与它互相干扰。
 console.log('=== UI 接线 ===');

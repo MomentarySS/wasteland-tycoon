@@ -385,10 +385,22 @@ export function aiPickMoveCard(p) {
     const s = findTarget(MOVE_DEFS.raid.max);
     if (s) pick = { id: 'raid', steps: s };
   }
-  const myAssets = TILES.filter(t => isAsset(t) && t.owner === p.id).length;
-  // 门槛与 canUseCard 对齐（至少 1 处地产）：否则 1 处地产时会选 holdfast 又被
-  // canUseCard 拒掉，且不回落到 scout/advance，白扔一次决策（审查 2026-11-28）
-  if (!pick && ids.includes('holdfast') && myAssets >= 1) pick = { id: 'holdfast' };
+  // 固守门槛按组判断（设计稿 §3.4 规则 4）：只有持有某组 2/3 以上地产时才值得原地收租加成，
+  // 零散地产用固守等于白扔一整回合。canUseCard 的「至少 1 处地产」是可用性下限，
+  // AI 门槛刻意比它严（2026-12-19 定）。
+  const holdsGroupMajority = (() => {
+    const groups = new Map();
+    for (const t of TILES) {
+      if (t.type !== 'prop') continue;
+      const g = groups.get(t.group) || { total: 0, mine: 0 };
+      g.total++;
+      if (t.owner === p.id) g.mine++;
+      groups.set(t.group, g);
+    }
+    for (const g of groups.values()) if (g.mine * 3 >= g.total * 2) return true;
+    return false;
+  })();
+  if (!pick && ids.includes('holdfast') && holdsGroupMajority) pick = { id: 'holdfast' };
   if (!pick && ids.includes('scout') && p.caps < 300) pick = { id: 'scout' };
   if (!pick && ids.includes('advance')) {
     const others = G.players.filter(x => x !== p && !x.bankrupt);
