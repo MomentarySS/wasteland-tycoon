@@ -160,6 +160,26 @@ rules.payRent(A, t);
 ok(1000 - A.caps === base, '非地主的固守不影响租金');
 A.holdfast = 0;
 
+// 边界：landmark 不吃固守加成——否则 Lv2 + 垄断单次收租 276 盖，越过 8% 设计锚（245）
+t.subType = 'landmark';
+const landmarkBase = subtypes.propBaseRent(t, 6);
+A.caps = 1000; B.holdfast = 1;
+rules.payRent(A, t);
+ok(1000 - A.caps === landmarkBase,
+  `landmark 不吃固守加成（实际 ${1000 - A.caps}，基础 ${landmarkBase}）`);
+B.holdfast = 0;
+
+// 边界：volatile（租金随骰点浮动）同样不吃固守加成——advance 的 15 点会把基础租金推到 226，
+// 再叠 ×1.5 就是 339 盖（约 11% 净值），越过 8% 设计锚
+t.subType = 'volatile';
+const volBase = subtypes.propBaseRent(t, 6);
+A.caps = 1000; B.holdfast = 1;
+rules.payRent(A, t);
+ok(1000 - A.caps === volBase,
+  `volatile 不吃固守加成（实际 ${1000 - A.caps}，基础 ${volBase}）`);
+B.holdfast = 0;
+delete t.subType;
+
 // ---------------- 5b. AI 行进卡决策 ----------------
 console.log('=== AI 行进卡决策 ===');
 const resetTileOwners = () => data.TILES.forEach(x => {

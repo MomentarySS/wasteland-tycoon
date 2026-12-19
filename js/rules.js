@@ -87,8 +87,12 @@ export function payRent(p, t) {
   if (t.type === 'rail') r = railRent(t);
   else if (t.type === 'util') r = G.lastRoll * utilMult(t);
   else { r = propBaseRent(t, G.lastRoll); if (isMonopoly(t)) r *= 2; }
-  // P1 固守：地主本回合原地未动，租金 ×rentMult。整回合有效，回合边界统一清零（见 game.js endTurn）
-  if ((o.holdfast || 0) > 0 && t.owner === o.id) {
+  // P1 固守：地主本回合原地未动，租金 ×rentMult；加成窗口持续到自己下一个回合开始（见 game.js takeTurn）。
+  // landmark（×2.2）与 volatile（随骰点浮动）不叠固守：实测 Lv2 + 组垄断单次收租会到 276 / 339 盖，
+  // 越过 8% 设计锚（245），缓解选项见设计稿 §3.7（2026-12-19 定）。
+  const holdOk = (o.holdfast || 0) > 0 && t.owner === o.id
+    && t.subType !== 'landmark' && !subTypeDef(t)?.dice;
+  if (holdOk) {
     r = Math.floor(r * MOVE_DEFS.holdfast.rentMult);
     log(`⛺ ${o.name} 固守：本次租金 ×${MOVE_DEFS.holdfast.rentMult}`);
   }
